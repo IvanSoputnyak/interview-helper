@@ -38,6 +38,37 @@ struct PhoneShareRequestTests {
     }
 }
 
+@Suite("Share to phone: send only changed frames")
+struct PhoneShareSendTests {
+    private let frame = Data([0xFF, 0xD8, 0x01])
+    private let changedFrame = Data([0xFF, 0xD8, 0x02])
+
+    @Test func test_shouldSend_whenNothingSentYet_sends() {
+        #expect(PhoneShare.shouldSend(frame, lastSent: nil, timeSinceLastSend: .zero))
+    }
+
+    @Test func test_shouldSend_whenScreenChanged_sendsAtOnce() {
+        #expect(PhoneShare.shouldSend(changedFrame, lastSent: frame, timeSinceLastSend: .zero))
+    }
+
+    @Test func test_shouldSend_whenScreenUnchangedRecently_skips() {
+        #expect(!PhoneShare.shouldSend(frame, lastSent: frame, timeSinceLastSend: .milliseconds(1999)))
+    }
+
+    @Test func test_shouldSend_whenScreenUnchangedForTheResendInterval_sendsToStayLive() {
+        #expect(PhoneShare.shouldSend(frame, lastSent: frame, timeSinceLastSend: PhoneShare.unchangedResendInterval))
+    }
+
+    @Test func test_unchangedResendInterval_isWellUnderThePhonesStaleWarning() {
+        let phoneStaleWarning: Duration = .seconds(5)  // public/viewer.js STALE_FRAME_MS
+        #expect(PhoneShare.unchangedResendInterval * 2 <= phoneStaleWarning)
+    }
+
+    @Test func test_frameInterval_isUnderHalfASecondSoSwitchesFeelInstant() {
+        #expect(PhoneShare.frameInterval < .milliseconds(500))
+    }
+}
+
 @Suite("Share to phone status")
 struct PhoneShareStatusTests {
     @Test func test_statusText_whenOff_saysOff() {

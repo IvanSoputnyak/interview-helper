@@ -27,7 +27,7 @@ enum ScreenCapture {
         try encode(try await captureImageUnderCursor(), as: .png, properties: [:])
     }
 
-    /// The same capture as a JPEG, much smaller than a PNG, for "Share to phone" (one frame a second).
+    /// The same capture as a JPEG, much smaller than a PNG, for "Share to phone" (a few frames a second).
     static func captureJPEGUnderCursor() async throws -> Data {
         try encode(
             try await captureImageUnderCursor(),

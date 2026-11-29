@@ -1,8 +1,8 @@
 import Foundation
 import InterviewHelperCore
 
-/// "Share to phone": while on, captures the screen under the mouse and sends it to the server on this Mac about
-/// once a second. Each frame waits for the previous one, so a slow moment never builds a backlog.
+/// "Share to phone": while on, captures the screen under the mouse a few times a second and sends it to the server
+/// on this Mac when it changed. Each frame waits for the previous one, so a slow moment never builds a backlog.
 @MainActor
 final class PhoneSharing {
     private(set) var status: PhoneShare.Status = .off {
@@ -10,6 +10,8 @@ final class PhoneSharing {
     }
     private let onStatusChange: (PhoneShare.Status) -> Void
     private var loop: Task<Void, Never>?
+    private var lastSentFrame: Data?
+    private var lastSentAt = ContinuousClock.now
 
     var isOn: Bool { loop != nil }
 
@@ -19,6 +21,7 @@ final class PhoneSharing {
 
     func start() {
         guard loop == nil else { return }
+        lastSentFrame = nil
         status = .live
         loop = Task { [weak self] in
             while !Task.isCancelled {
@@ -51,9 +54,17 @@ final class PhoneSharing {
             show(.captureFailed)
             return
         }
+        guard PhoneShare.shouldSend(jpeg, lastSent: lastSentFrame, timeSinceLastSend: lastSentAt.duration(to: .now)) else {
+            return
+        }
         do {
             let (_, response) = try await URLSession.shared.data(for: PhoneShare.frameRequest(jpeg: jpeg))
             let accepted = (response as? HTTPURLResponse)?.statusCode == 204
+            if accepted {
+                // Only a frame the server took counts, so a failed one is retried at the next capture.
+                lastSentFrame = jpeg
+                lastSentAt = .now
+            }
             show(accepted ? .live : .serverUnreachable)
         } catch {
             show(.serverUnreachable)
