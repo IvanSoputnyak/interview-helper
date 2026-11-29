@@ -148,23 +148,29 @@ struct LocalServerAvailabilityTests {
     }
 }
 
-@Suite("Server first, saved key only when the server is off")
+@Suite("Default key via the server, or my own key")
 struct LocalServerRoutingTests {
     private let request = LocalServer.explainRequest(analysisId: "a1")
 
     private func route(
+        useOwnKey: Bool,
         send: (URLRequest) async throws -> (Data, URLResponse),
-        savedKey: String?,
-        onDirect: (String) -> Void = { _ in }
+        savedKey: String? = "sk-own",
+        onDirect: (String) -> Void = { _ in },
+        onSend: () -> Void = {}
     ) async throws -> String {
-        try await LocalServer.serverFirst(
+        try await LocalServer.route(
             request,
             parse: LocalServer.parseExplanation,
+            useOwnKey: useOwnKey,
             orDirect: { apiKey in
                 onDirect(apiKey)
                 return "direct"
             },
-            send: send,
+            send: { request in
+                onSend()
+                return try await send(request)
+            },
             loadKey: { savedKey }
         )
     }
@@ -177,42 +183,87 @@ struct LocalServerRoutingTests {
         { _ in throw URLError(code) }
     }
 
-    @Test func test_serverFirst_whenServerAnswers_returnsTheServersResult() async throws {
-        let result = try await route(send: serverAnswers(200, ["explanation": "from server"]), savedKey: "sk-saved")
+    // MARK: Own key off (default): the server and its .env key
+
+    @Test func test_route_withDefaultKey_returnsTheServersResult() async throws {
+        let result = try await route(useOwnKey: false, send: serverAnswers(200, ["explanation": "from server"]))
         #expect(result == "from server")
     }
 
-    @Test func test_serverFirst_whenServerAnswers_neverCallsOpenAIDirectly() async throws {
+    @Test func test_route_withDefaultKey_neverUsesTheSavedKey() async throws {
         var directCalls = 0
-        _ = try await route(send: serverAnswers(200, ["explanation": "x"]), savedKey: "sk-saved") { _ in directCalls += 1 }
+        _ = try await route(useOwnKey: false, send: serverAnswers(200, ["explanation": "x"])) { _ in directCalls += 1 }
         #expect(directCalls == 0)
     }
 
-    @Test func test_serverFirst_whenServerIsOff_callsOpenAIWithTheSavedKey() async throws {
-        var usedKey: String?
-        let result = try await route(send: serverFails(.cannotConnectToHost), savedKey: "sk-saved") { usedKey = $0 }
-        #expect(result == "direct" && usedKey == "sk-saved")
-    }
-
-    @Test func test_serverFirst_whenServerIsOffAndNoKeySaved_saysToRunMakeStart() async {
-        await #expect(throws: LocalServer.RoutingError.self) {
-            try await route(send: serverFails(.cannotConnectToHost), savedKey: nil)
+    @Test func test_route_withDefaultKey_whenServerIsOff_saysToRunMakeStart() async {
+        await #expect(throws: LocalServer.RoutingError.serverNotRunning) {
+            try await route(useOwnKey: false, send: serverFails(.cannotConnectToHost))
         }
     }
 
-    @Test func test_serverFirst_whenServerRefuses_throwsItsMessageWithoutCallingOpenAI() async {
+    @Test func test_route_withDefaultKey_whenServerIsOff_doesNotFallBackToTheSavedKey() async {
         var directCalls = 0
+        _ = try? await route(useOwnKey: false, send: serverFails(.cannotConnectToHost)) { _ in directCalls += 1 }
+        #expect(directCalls == 0)
+    }
+
+    @Test func test_route_withDefaultKey_whenServerRefuses_throwsItsMessage() async {
         await #expect(throws: LocalServer.ServerError.http(409, "Capture again.")) {
-            try await route(send: serverAnswers(409, ["error": "Capture again."]), savedKey: "sk-saved") { _ in directCalls += 1 }
+            try await route(useOwnKey: false, send: serverAnswers(409, ["error": "Capture again."]))
         }
-        #expect(directCalls == 0)
     }
 
-    @Test func test_serverFirst_whenServerTimesOut_doesNotRetryAtACost() async {
-        var directCalls = 0
+    @Test func test_route_withDefaultKey_whenServerTimesOut_throwsTheTimeout() async {
         await #expect(throws: URLError.self) {
-            try await route(send: serverFails(.timedOut), savedKey: "sk-saved") { _ in directCalls += 1 }
+            try await route(useOwnKey: false, send: serverFails(.timedOut))
         }
-        #expect(directCalls == 0)
+    }
+
+    // MARK: Own key on: OpenAI directly with the saved key
+
+    @Test func test_route_withOwnKey_callsOpenAIWithTheSavedKey() async throws {
+        var usedKey: String?
+        let result = try await route(useOwnKey: true, send: serverAnswers(200, ["explanation": "x"])) { usedKey = $0 }
+        #expect(result == "direct" && usedKey == "sk-own")
+    }
+
+    @Test func test_route_withOwnKey_neverContactsTheServer() async throws {
+        var serverCalls = 0
+        _ = try await route(useOwnKey: true, send: serverAnswers(200, ["explanation": "x"]), onSend: { serverCalls += 1 })
+        #expect(serverCalls == 0)
+    }
+
+    @Test func test_route_withOwnKey_whenNoKeySaved_saysToAddIt() async {
+        await #expect(throws: LocalServer.RoutingError.ownKeyMissing) {
+            try await route(useOwnKey: true, send: serverAnswers(200, ["explanation": "x"]), savedKey: nil)
+        }
+    }
+}
+
+@Suite("Use my own OpenAI key setting")
+struct OwnAPIKeyTests {
+    private func freshDefaults() -> UserDefaults {
+        let name = "OwnAPIKeyTests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: name)!
+        defaults.removePersistentDomain(forName: name)
+        return defaults
+    }
+
+    @Test func test_isOn_whenNeverSet_isOffSoTheDefaultKeyIsUsed() {
+        #expect(OwnAPIKey.isOn(in: freshDefaults()) == false)
+    }
+
+    @Test func test_setOn_thenIsOn_returnsTrue() {
+        let defaults = freshDefaults()
+        OwnAPIKey.setOn(true, in: defaults)
+        #expect(OwnAPIKey.isOn(in: defaults))
+    }
+
+    @Test func test_setOff_afterOn_returnsFalse() {
+        let defaults = freshDefaults()
+        OwnAPIKey.setOn(true, in: defaults)
+        OwnAPIKey.setOn(false, in: defaults)
+        #expect(OwnAPIKey.isOn(in: defaults) == false)
     }
 }

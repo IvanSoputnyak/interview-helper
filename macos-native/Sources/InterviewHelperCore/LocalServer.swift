@@ -25,11 +25,17 @@ public enum LocalServer {
         }
     }
 
-    public enum RoutingError: LocalizedError {
-        case noServerAndNoKey
+    public enum RoutingError: LocalizedError, Equatable {
+        case serverNotRunning
+        case ownKeyMissing
 
         public var errorDescription: String? {
-            "Run make start (it uses the OpenAI key in .env), or add a key in Settings."
+            switch self {
+            case .serverNotRunning:
+                return "The server isn't running: run make start (it uses the default key in .env), or turn on Use my own OpenAI key in Settings."
+            case .ownKeyMissing:
+                return "Use my own OpenAI key is on, but no key is saved: add it in Settings."
+            }
         }
     }
 
@@ -39,22 +45,26 @@ public enum LocalServer {
         return [.cannotConnectToHost, .cannotFindHost, .networkConnectionLost].contains(urlError.code)
     }
 
-    /// Sends `request` to the server; only when nothing is listening does `direct` call OpenAI with the saved key.
-    /// Any answer from the server, error included, is final, so a server problem is never retried at a cost.
+    /// Where the app's AI work goes. By default `request` goes to the server, which uses the default key in .env;
+    /// with "Use my own OpenAI key" on, `direct` calls OpenAI with the saved key instead and the server is not used.
     /// `send` and `loadKey` are swapped for fakes in tests. Runs on the caller's thread, so callers keep their isolation.
-    nonisolated(nonsending) public static func serverFirst<Result>(
+    nonisolated(nonsending) public static func route<Result>(
         _ request: URLRequest,
         parse: (Data, URLResponse) throws -> Result,
+        useOwnKey: Bool,
         orDirect direct: (String) async throws -> Result,
         send: (URLRequest) async throws -> (Data, URLResponse) = { try await URLSession.shared.data(for: $0) },
         loadKey: () -> String? = { KeychainStore.loadAPIKey() }
     ) async throws -> Result {
+        if useOwnKey {
+            guard let apiKey = loadKey() else { throw RoutingError.ownKeyMissing }
+            return try await direct(apiKey)
+        }
         do {
             let (data, response) = try await send(request)
             return try parse(data, response)
         } catch let error where isNotRunning(error) {
-            guard let apiKey = loadKey() else { throw RoutingError.noServerAndNoKey }
-            return try await direct(apiKey)
+            throw RoutingError.serverNotRunning
         }
     }
 

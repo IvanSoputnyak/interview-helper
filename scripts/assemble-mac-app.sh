@@ -68,10 +68,18 @@ PY
 
 ENTITLEMENTS="$SWIFT_DIR/InterviewHelperMac.entitlements"
 if [[ -x "$(command -v codesign)" ]]; then
-  echo "Signing with sandbox entitlements…"
+  # A real certificate keeps the app's identity across rebuilds, so the Screen Recording permission is granted once.
+  # Ad-hoc ("-") ties the permission to one exact build, and macOS asks again after every rebuild.
+  SIGN_IDENTITY="${CODESIGN_IDENTITY:-$(security find-identity -v -p codesigning | awk '/Apple Development/ { print $2; exit }')}"
+  SIGN_IDENTITY="${SIGN_IDENTITY:--}"
+  if [[ "$SIGN_IDENTITY" == "-" ]]; then
+    echo "Signing ad-hoc (no Apple Development certificate): Screen Recording will be asked again after each rebuild."
+  else
+    echo "Signing with your Apple Development certificate and sandbox entitlements…"
+  fi
   # Finder/iCloud metadata (e.g. on an iCloud-synced Desktop) makes codesign fail with "detritus not allowed".
   xattr -cr "$APP_DIR"
-  codesign --force --sign - --entitlements "$ENTITLEMENTS" --timestamp=none "$APP_DIR"
+  codesign --force --sign "$SIGN_IDENTITY" --entitlements "$ENTITLEMENTS" --timestamp=none "$APP_DIR"
 fi
 
 echo "Done: $APP_DIR"

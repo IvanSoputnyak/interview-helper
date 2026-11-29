@@ -56,8 +56,19 @@ struct PhoneShareStatusTests {
         #expect(PhoneShare.Status.captureFailed.statusText.contains("Screen Recording"))
     }
 
-    @Test func test_isProblem_onlyForTheTwoFailureStates() {
-        let problems = [PhoneShare.Status.off, .live, .serverUnreachable, .captureFailed].filter(\.isProblem)
-        #expect(problems == [.serverUnreachable, .captureFailed])
+    @Test func test_iconLook_whenOff_isTheNormalIcon() {
+        #expect(PhoneShare.Status.off.iconLook == .normal)
+    }
+
+    @Test func test_iconLook_whenLive_isTheSharingIcon() {
+        #expect(PhoneShare.Status.live.iconLook == .sharing)
+    }
+
+    @Test func test_iconLook_whenServerUnreachable_isTheProblemIcon() {
+        #expect(PhoneShare.Status.serverUnreachable.iconLook == .problem)
+    }
+
+    @Test func test_iconLook_whenCaptureFailed_isTheProblemIcon() {
+        #expect(PhoneShare.Status.captureFailed.iconLook == .problem)
     }
 }

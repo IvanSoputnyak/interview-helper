@@ -4,50 +4,58 @@ import Foundation
 import InterviewHelperCore
 import os
 
+/// The IH speech bubble in the menu bar. Outlined normally; while "Share to phone" is on it turns solid with the
+/// mark cut out ("IH" when live, "!" when something is wrong), so sharing is visible at a glance.
+@MainActor
 private enum TraySymbol {
-    static func menuBarIcon() -> NSImage {
-        let size = NSSize(width: 24, height: 18)
+    static let size = NSSize(width: 24, height: 18)
+    static let lineWidth: CGFloat = 1.8
+    static let markFont = NSFont.monospacedSystemFont(ofSize: 8.7, weight: .bold)
+    static let markBaselineY: CGFloat = 6.3
+
+    static func menuBarIcon(_ look: PhoneShare.IconLook) -> NSImage {
         let image = NSImage(size: size)
         image.lockFocus()
-        NSColor.black.setStroke()
-        let lineWidth: CGFloat = 1.8
+        NSColor.black.set()
         let bubble = NSBezierPath(roundedRect: NSRect(x: 2.5, y: 5.5, width: 19, height: 10), xRadius: 3, yRadius: 3)
-        bubble.lineWidth = lineWidth
-        bubble.stroke()
         let tail = NSBezierPath()
-        tail.lineWidth = lineWidth
-        tail.lineJoinStyle = .round
-        tail.lineCapStyle = .round
         tail.move(to: NSPoint(x: 10, y: 5.7))
         tail.line(to: NSPoint(x: 11.7, y: 2.4))
         tail.line(to: NSPoint(x: 15.2, y: 5.7))
-        tail.stroke()
-        let attrs: [NSAttributedString.Key: Any] = [
-            .font: NSFont.monospacedSystemFont(ofSize: 8.7, weight: .bold),
-            .foregroundColor: NSColor.black,
-        ]
-        let mark = NSAttributedString(string: "IH", attributes: attrs)
-        let textSize = mark.size()
-        mark.draw(at: NSPoint(x: (size.width - textSize.width) / 2, y: 6.3))
+        for path in [bubble, tail] {
+            path.lineWidth = lineWidth
+            path.lineJoinStyle = .round
+            path.lineCapStyle = .round
+            path.stroke()
+        }
+        if look != .normal {
+            bubble.fill()
+            tail.close()
+            tail.fill()
+            // Draw the mark as a hole in the solid bubble.
+            NSGraphicsContext.current?.cgContext.setBlendMode(.destinationOut)
+        }
+        drawMark(look == .problem ? "!" : "IH")
         image.unlockFocus()
         image.isTemplate = true
-        image.accessibilityDescription = "Interview Helper"
+        image.accessibilityDescription = accessibilityText(look)
         return image
     }
-}
 
-/// Dot shown next to the IH icon while "Share to phone" is on: red while live, orange when something is wrong.
-private enum ShareDot {
-    static let symbol = "●"
-    static let fontSize: CGFloat = 9
+    private static func drawMark(_ text: String) {
+        let mark = NSAttributedString(string: text, attributes: [.font: markFont, .foregroundColor: NSColor.black])
+        mark.draw(at: NSPoint(x: (size.width - mark.size().width) / 2, y: markBaselineY))
+    }
 
-    static func title(for status: PhoneShare.Status) -> NSAttributedString {
-        guard status != .off else { return NSAttributedString(string: "") }
-        let color: NSColor = status.isProblem ? .systemOrange : .systemRed
-        return NSAttributedString(string: symbol, attributes: [
-            .foregroundColor: color,
-            .font: NSFont.systemFont(ofSize: fontSize),
-        ])
+    private static func accessibilityText(_ look: PhoneShare.IconLook) -> String {
+        switch look {
+        case .normal:
+            return "Interview Helper"
+        case .sharing:
+            return "Interview Helper, sharing to phone"
+        case .problem:
+            return "Interview Helper, sharing to phone has a problem"
+        }
     }
 }
 
@@ -233,7 +241,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuItemValidation
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         statusItem = item
         item.button?.toolTip = "Interview Helper — ⌥⇧S capture"
-        item.button?.image = TraySymbol.menuBarIcon()
+        item.button?.image = TraySymbol.menuBarIcon(PhoneShare.Status.off.iconLook)
         item.button?.imagePosition = .imageOnly
 
         let menu = NSMenu()
@@ -256,12 +264,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuItemValidation
         item.menu = menu
     }
 
-    /// The menu's phone line and a dot next to the IH icon show whether the phone sees this screen.
+    /// The menu's phone line and the IH icon show whether the phone sees this screen.
     private func showShareStatus(_ status: PhoneShare.Status) {
         shareStatusTextItem?.title = status.statusText
-        guard let button = statusItem?.button else { return }
-        button.attributedTitle = ShareDot.title(for: status)
-        button.imagePosition = status == .off ? .imageOnly : .imageLeading
+        statusItem?.button?.image = TraySymbol.menuBarIcon(status.iconLook)
     }
 
     private func registerGlobalHotKey() {

@@ -9,6 +9,7 @@ enum UDKeys {
 
 @MainActor
 final class SettingsWindowController: NSWindowController {
+    private let ownKeyCheckbox = NSButton(checkboxWithTitle: "Use my own OpenAI key", target: nil, action: nil)
     private let apiKeyField = NSSecureTextField()
     private let modelPopup = NSPopUpButton()
     private let effortPopup = NSPopUpButton()
@@ -45,8 +46,15 @@ final class SettingsWindowController: NSWindowController {
     }
 
     @objc private func save() {
+        let useOwnKey = ownKeyCheckbox.state == .on
+        if useOwnKey && apiKeyField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            NSAlert.show(title: "Add your key", message: "Paste your OpenAI key, or uncheck Use my own OpenAI key to use the default one.")
+            return
+        }
         do {
-            try KeychainStore.saveAPIKey(apiKeyField.stringValue)
+            // Unchecked keeps whatever key is saved, so checking again needs no retyping.
+            if useOwnKey { try KeychainStore.saveAPIKey(apiKeyField.stringValue) }
+            OwnAPIKey.setOn(useOwnKey)
             let settings = ModelSettings(model: selectedModel(), reasoningEffort: selectedEffort())
             ModelSettings.save(settings)
             AIRouter.sendSettingsToServer(settings)
@@ -55,6 +63,11 @@ final class SettingsWindowController: NSWindowController {
         } catch {
             NSAlert.show(title: "Could not save", message: error.localizedDescription)
         }
+    }
+
+    /// The key field is usable only while "Use my own OpenAI key" is checked.
+    @objc private func ownKeyToggled() {
+        apiKeyField.isEnabled = ownKeyCheckbox.state == .on
     }
 
     private func setupUI() {
@@ -67,7 +80,10 @@ final class SettingsWindowController: NSWindowController {
             return field
         }
 
-        let keyLabel = label("OpenAI API key (optional)")
+        let keyLabel = ownKeyCheckbox  // heads the key row, like the other rows' labels
+        keyLabel.translatesAutoresizingMaskIntoConstraints = false
+        keyLabel.target = self
+        keyLabel.action = #selector(ownKeyToggled)
         apiKeyField.translatesAutoresizingMaskIntoConstraints = false
         apiKeyField.placeholderString = "sk-…"
         apiKeyField.focusRingType = .default
@@ -84,7 +100,7 @@ final class SettingsWindowController: NSWindowController {
         historySizeField.translatesAutoresizingMaskIntoConstraints = false
         historySizeField.placeholderString = "\(QAStore.defaultMaxItems)"
 
-        let hint = label("Not needed while make start runs: the server uses the key in .env. A key saved here stays in the Mac Keychain and is used only when the server is off. Screenshots are sent only to OpenAI.")
+        let hint = label("Unchecked: the default key in .env is used, through the server (make start). Checked: this Mac app calls OpenAI with your key, kept in the Mac Keychain; the phone still uses the default key. Screenshots are sent only to OpenAI.")
         // Labels stay on one line by default; this one is a few sentences.
         hint.cell?.wraps = true
         hint.preferredMaxLayoutWidth = Self.contentWidth - 2 * pad
@@ -129,7 +145,9 @@ final class SettingsWindowController: NSWindowController {
     }
 
     private func loadValues() {
+        ownKeyCheckbox.state = OwnAPIKey.isOn() ? .on : .off
         apiKeyField.stringValue = KeychainStore.loadAPIKey() ?? ""
+        ownKeyToggled()
         let settings = ModelSettings.load()
         modelPopup.selectItem(at: ModelSettings.modelChoices.firstIndex { $0.model == settings.model } ?? 0)
         effortPopup.selectItem(at: ReasoningEffort.allCases.firstIndex(of: settings.reasoningEffort) ?? 0)

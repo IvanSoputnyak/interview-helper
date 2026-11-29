@@ -29,10 +29,23 @@ public enum PhoneShare {
             }
         }
 
-        /// Whether the menu bar icon gets a warning dot instead of the live one.
-        public var isProblem: Bool {
-            self == .serverUnreachable || self == .captureFailed
+        /// How the IH menu bar icon looks: outlined when off, solid while sharing, solid with "!" when stuck.
+        public var iconLook: IconLook {
+            switch self {
+            case .off:
+                return .normal
+            case .live:
+                return .sharing
+            case .serverUnreachable, .captureFailed:
+                return .problem
+            }
         }
+    }
+
+    public enum IconLook: Equatable, Sendable {
+        case normal
+        case sharing
+        case problem
     }
 
     /// POST /api/frame with one JPEG frame as the body.

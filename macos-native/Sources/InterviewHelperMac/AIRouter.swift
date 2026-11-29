@@ -1,8 +1,8 @@
 import Foundation
 import InterviewHelperCore
 
-/// Where the app's AI work goes: the server on this Mac when `make start` runs (it uses the OpenAI key in .env, so
-/// nothing needs typing), otherwise OpenAI directly with a key saved in Settings.
+/// The app's AI work: through the server on this Mac (it uses the default key in .env, so nothing needs typing), or
+/// OpenAI directly with the key saved in Settings when "Use my own OpenAI key" is on. See `LocalServer.route`.
 @MainActor
 enum AIRouter {
     static func analyze(
@@ -11,9 +11,10 @@ enum AIRouter {
         settings: ModelSettings,
         onRetry: @escaping RetryObserver
     ) async throws -> ScreenAnalysis {
-        try await LocalServer.serverFirst(
+        try await LocalServer.route(
             LocalServer.analyzeRequest(screenshotPng: screenshotPng, prompt: prompt),
-            parse: LocalServer.parseAnalysis
+            parse: LocalServer.parseAnalysis,
+            useOwnKey: OwnAPIKey.isOn()
         ) { apiKey in
             try await OpenAIAnalyzer.analyze(
                 screenshotPng: screenshotPng,
@@ -31,7 +32,7 @@ enum AIRouter {
         settings: ModelSettings,
         onRetry: @escaping RetryObserver
     ) async throws -> ScreenAnalysis {
-        try await LocalServer.serverFirst(LocalServer.improveRequest(analysisId: current.id), parse: LocalServer.parseAnalysis) { apiKey in
+        try await LocalServer.route(LocalServer.improveRequest(analysisId: current.id), parse: LocalServer.parseAnalysis, useOwnKey: OwnAPIKey.isOn()) { apiKey in
             try await OpenAIAnalyzer.improve(
                 current: current,
                 apiKey: apiKey,
@@ -47,7 +48,7 @@ enum AIRouter {
         settings: ModelSettings,
         onRetry: @escaping RetryObserver
     ) async throws -> String {
-        try await LocalServer.serverFirst(LocalServer.explainRequest(analysisId: current.id), parse: LocalServer.parseExplanation) { apiKey in
+        try await LocalServer.route(LocalServer.explainRequest(analysisId: current.id), parse: LocalServer.parseExplanation, useOwnKey: OwnAPIKey.isOn()) { apiKey in
             try await OpenAIAnalyzer.explain(
                 current: current,
                 apiKey: apiKey,
