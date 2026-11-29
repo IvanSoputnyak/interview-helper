@@ -3,13 +3,13 @@ import Foundation
 /// "Share to phone" (in the IH menu) sends the screen to the Node server on this Mac (`make start`), which
 /// shows it on phones at h.local. These are the requests it sends and the state the menu shows.
 public enum PhoneShare {
-    /// Pause between captures: short, so a switched screen reaches the phone in about a third of a second.
-    public static let frameInterval: Duration = .milliseconds(250)
+    /// Pause between captures: short, so a switched screen reaches the phone in about a quarter of a second.
+    public static let frameInterval: Duration = .milliseconds(150)
     /// An unchanged screen is sent again this often anyway, well within the phone's 5 s "not live" warning
     /// (public/viewer.js STALE_FRAME_MS), so a still screen keeps showing as live without flooding the Wi-Fi.
     public static let unchangedResendInterval: Duration = .seconds(2)
-    /// Same quality as the browser share page, so a 2048px frame stays well under the server's 3 MB cap.
-    public static let jpegQuality = 0.8
+    /// About 40% smaller than 0.8 (so faster to the phone) with code text still sharp at 2048 px.
+    public static let jpegQuality = 0.5
     static let jpegContentType = "image/jpeg"
 
     public enum Status: Equatable, Sendable {

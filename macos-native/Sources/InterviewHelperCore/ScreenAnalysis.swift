@@ -7,8 +7,6 @@ public struct ScreenAnalysis: Sendable, Equatable {
     public var question: String
     public var solution: String
     public var codeSnippet: String
-    public var explanation: String
-    public var algorithmWhy: String
     public var timeComplexity: String
     public var spaceComplexity: String
     public var detectedContentType: String
@@ -20,8 +18,6 @@ public struct ScreenAnalysis: Sendable, Equatable {
         question: String = "",
         solution: String = "",
         codeSnippet: String = "",
-        explanation: String = "",
-        algorithmWhy: String = "",
         timeComplexity: String = "",
         spaceComplexity: String = "",
         detectedContentType: String = "unknown"
@@ -32,8 +28,6 @@ public struct ScreenAnalysis: Sendable, Equatable {
         self.question = question
         self.solution = solution
         self.codeSnippet = codeSnippet
-        self.explanation = explanation
-        self.algorithmWhy = algorithmWhy
         self.timeComplexity = timeComplexity
         self.spaceComplexity = spaceComplexity
         self.detectedContentType = detectedContentType
@@ -46,8 +40,6 @@ public struct ScreenAnalysis: Sendable, Equatable {
             question: nonEmpty(parsed["question"]) ?? parsed["summary"] ?? "",
             solution: parsed["solution"] ?? "",
             codeSnippet: CodeFence.strip(parsed["codeSnippet"] ?? ""),
-            explanation: parsed["explanation"] ?? "",
-            algorithmWhy: parsed["algorithmWhy"] ?? "",
             timeComplexity: parsed["timeComplexity"] ?? "",
             spaceComplexity: parsed["spaceComplexity"] ?? "",
             detectedContentType: parsed["detectedContentType"] ?? "unknown"
@@ -71,8 +63,6 @@ public struct ScreenAnalysis: Sendable, Equatable {
         case "question": return displayQuestion
         case "solution": return solution
         case "codeSnippet": return codeSnippet
-        case "explanation": return explanation
-        case "algorithmWhy": return algorithmWhy
         case "timeComplexity": return timeComplexity
         case "spaceComplexity": return spaceComplexity
         case "detectedContentType": return detectedContentType
@@ -93,11 +83,7 @@ public struct ScreenAnalysis: Sendable, Equatable {
         Code
         \(codeSnippet)
 
-        Why
-        \(algorithmWhy)
         Time: \(timeComplexity)  Space: \(spaceComplexity)
-
-        \(explanation)
         """
     }
 }

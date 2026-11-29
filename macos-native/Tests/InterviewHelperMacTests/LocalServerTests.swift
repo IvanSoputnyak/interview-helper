@@ -18,30 +18,30 @@ private func jsonBody(of request: URLRequest) throws -> [String: String] {
 @Suite("Local server requests")
 struct LocalServerRequestTests {
     @Test func test_analyzeRequest_postsToTheAnalyzeRoute() {
-        let request = LocalServer.analyzeRequest(screenshotPng: Data([0x89]), prompt: "p")
+        let request = LocalServer.analyzeRequest(screenshotJPEG: Data([0x89]), prompt: "p")
         #expect(request.url?.absoluteString == "http://localhost/api/analyze" && request.httpMethod == "POST")
     }
 
     @Test func test_analyzeRequest_isAMultipartFormWithItsBoundary() {
-        let request = LocalServer.analyzeRequest(screenshotPng: Data([0x89]), prompt: "p", boundary: "B")
+        let request = LocalServer.analyzeRequest(screenshotJPEG: Data([0x89]), prompt: "p", boundary: "B")
         #expect(request.value(forHTTPHeaderField: "Content-Type") == "multipart/form-data; boundary=B")
     }
 
     @Test func test_analyzeRequest_sendsThePromptField() throws {
-        let request = LocalServer.analyzeRequest(screenshotPng: Data([0x89]), prompt: "Solve it", boundary: "B")
+        let request = LocalServer.analyzeRequest(screenshotJPEG: Data([0x89]), prompt: "Solve it", boundary: "B")
         let body = String(decoding: try #require(request.httpBody), as: UTF8.self)
         #expect(body.contains("name=\"prompt\"\r\n\r\nSolve it\r\n"))
     }
 
-    @Test func test_analyzeRequest_sendsTheScreenshotAsAPNGFile() throws {
-        let png = Data([0x89, 0x50, 0x4E, 0x47])
-        let body = try #require(LocalServer.analyzeRequest(screenshotPng: png, prompt: "p", boundary: "B").httpBody)
-        let header = Data("name=\"screenshot\"; filename=\"capture.png\"\r\nContent-Type: image/png\r\n\r\n".utf8)
-        #expect(body.range(of: header + png + Data("\r\n--B--\r\n".utf8)) != nil)
+    @Test func test_analyzeRequest_sendsTheScreenshotAsAJPEGFile() throws {
+        let jpeg = Data([0xFF, 0xD8, 0xFF, 0xE0])
+        let body = try #require(LocalServer.analyzeRequest(screenshotJPEG: jpeg, prompt: "p", boundary: "B").httpBody)
+        let header = Data("name=\"screenshot\"; filename=\"capture.jpg\"\r\nContent-Type: image/jpeg\r\n\r\n".utf8)
+        #expect(body.range(of: header + jpeg + Data("\r\n--B--\r\n".utf8)) != nil)
     }
 
     @Test func test_analyzeRequest_waitsAsLongAsADirectModelCall() {
-        #expect(LocalServer.analyzeRequest(screenshotPng: Data(), prompt: "").timeoutInterval == LocalServer.aiRequestTimeout)
+        #expect(LocalServer.analyzeRequest(screenshotJPEG: Data(), prompt: "").timeoutInterval == LocalServer.aiRequestTimeout)
     }
 
     @Test func test_improveRequest_postsJSONToTheImproveRoute() {

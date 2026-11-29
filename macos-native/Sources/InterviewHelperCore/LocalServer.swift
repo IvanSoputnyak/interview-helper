@@ -77,15 +77,15 @@ public enum LocalServer {
     // MARK: - AI requests (the same routes the phone uses)
 
     /// POST /api/analyze: the screenshot and prompt as a multipart form, like a browser file upload.
-    public static func analyzeRequest(screenshotPng: Data, prompt: String, boundary: String = UUID().uuidString) -> URLRequest {
+    public static func analyzeRequest(screenshotJPEG: Data, prompt: String, boundary: String = UUID().uuidString) -> URLRequest {
         var request = postRequest(path: "api/analyze", timeout: aiRequestTimeout)
         request.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
         var body = Data()
         func append(_ text: String) { body.append(Data(text.utf8)) }
         append("--\(boundary)\r\nContent-Disposition: form-data; name=\"prompt\"\r\n\r\n\(prompt)\r\n")
-        append("--\(boundary)\r\nContent-Disposition: form-data; name=\"screenshot\"; filename=\"capture.png\"\r\n")
-        append("Content-Type: image/png\r\n\r\n")
-        body.append(screenshotPng)
+        append("--\(boundary)\r\nContent-Disposition: form-data; name=\"screenshot\"; filename=\"capture.jpg\"\r\n")
+        append("Content-Type: image/jpeg\r\n\r\n")
+        body.append(screenshotJPEG)
         append("\r\n--\(boundary)--\r\n")
         request.httpBody = body
         return request

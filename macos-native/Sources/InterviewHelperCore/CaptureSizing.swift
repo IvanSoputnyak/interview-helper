@@ -3,6 +3,8 @@ import Foundation
 public enum CaptureSizing {
     /// Longest edge sent to the model; larger Retina captures add upload time and cost without improving OCR.
     public static let defaultMaxDimension = 2048
+    /// JPEG quality of screenshots sent for analysis: higher than "Share to phone" frames, so small text stays crisp.
+    public static let analysisJPEGQuality = 0.85
 
     /// Scales `width`×`height` down (never up) so the longest edge is at most `maxDimension`, preserving aspect ratio.
     public static func fit(width: Int, height: Int, maxDimension: Int = defaultMaxDimension) -> (width: Int, height: Int) {

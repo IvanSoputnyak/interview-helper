@@ -29,6 +29,7 @@ const {
   lanAddresses,
 } = require("./lib/local-network");
 const { loadSettings, saveSettings, validSettings } = require("./lib/ai-settings");
+const { streamedAnswer } = require("./lib/partial-analysis");
 const contract = require("./shared/analysis-contract.json");
 
 const DEFAULT_PORT = Number(process.env.PORT) || 80;
@@ -45,6 +46,10 @@ const DEFAULT_AI_SETTINGS = {
 const MAX_FILE_SIZE_BYTES = 8 * 1024 * 1024;
 /** One JPEG frame of the screen shared from /broadcast (a 2048px frame is usually well under 1 MB). */
 const MAX_FRAME_BYTES = 3 * 1024 * 1024;
+/** A viewer that has not confirmed a frame by then (gone, or an old page that never confirms) gets the next one. */
+const FRAME_ACK_TIMEOUT_MS = 5000;
+/** While an answer is being written, phones get the summary and code so far at most this often. */
+const PARTIAL_ANSWER_INTERVAL_MS = 150;
 /** Socket message cap: a frame plus base64 overhead (+33%) when the polling transport is used. */
 const MAX_SOCKET_MESSAGE_BYTES = Math.ceil((MAX_FRAME_BYTES * 4) / 3) + 1024;
 const FRAME_MIME_TYPE = "image/jpeg";
@@ -159,13 +164,45 @@ function storeFrame(frame, senderId) {
   frameSenderId = senderId;
 }
 
+/**
+ * Sends the live frame to one viewer, one at a time: while a frame is still on its way (not yet acknowledged), newer
+ * frames only replace the live one, and the viewer gets the newest once it confirms. A slow phone Wi-Fi therefore
+ * skips frames instead of queueing them, so the picture is never more than one frame behind.
+ */
+function sendLiveFrame(socket) {
+  if (socket.data.frameInFlight) {
+    socket.data.frameWaiting = true;
+    return;
+  }
+  if (!latestFrame) {
+    return;
+  }
+  socket.data.frameInFlight = true;
+  socket.timeout(FRAME_ACK_TIMEOUT_MS).emit("screen:frame", latestFrame, () => {
+    socket.data.frameInFlight = false;
+    if (socket.data.frameWaiting) {
+      socket.data.frameWaiting = false;
+      sendLiveFrame(socket);
+    }
+  });
+}
+
+/** Offers the new live frame to every viewer except the one that shared it. */
+function relayFrame(senderSocketId) {
+  for (const socket of io.sockets.sockets.values()) {
+    if (socket.id !== senderSocketId) {
+      sendLiveFrame(socket);
+    }
+  }
+}
+
 /** A frame from the browser share page: kept and relayed to every other viewer; invalid payloads are dropped. */
 function receiveFrame(socket, frame) {
   if (!isValidFrame(frame)) {
     return;
   }
   storeFrame(frame, socket.id);
-  socket.broadcast.emit("screen:frame", frame);
+  relayFrame(socket.id);
 }
 
 /** Sharing ended: forget the frame so nothing analyzes or shows an old screen, and tell the viewers. */
@@ -199,7 +236,7 @@ io.on("connection", (socket) => {
   socket.emit("analysis:update", latestAnalysis);
   // A viewer that slept through "screen:stop" still learns that sharing ended.
   if (latestFrame) {
-    socket.emit("screen:frame", latestFrame);
+    sendLiveFrame(socket);
   } else {
     socket.emit("screen:stop");
   }
@@ -255,9 +292,47 @@ function requireScreenshot(req, res, next) {
   return next();
 }
 
+/**
+ * Runs `request` as a stream and returns the whole output text. While the answer is written, every viewer gets the
+ * summary and code so far ("analysis:partial"), so they can start reading long before it is done. If it fails, the
+ * viewers are put back on the live analysis.
+ */
+async function streamAnswerText(request) {
+  let text = "";
+  let lastPushAt = 0;
+  let lastPushed = "";
+  const pushAnswerSoFar = () => {
+    const now = Date.now();
+    if (now - lastPushAt < PARTIAL_ANSWER_INTERVAL_MS) {
+      return;
+    }
+    const answer = JSON.stringify(streamedAnswer(text));
+    if (answer !== lastPushed) {
+      lastPushAt = now;
+      lastPushed = answer;
+      io.emit("analysis:partial", JSON.parse(answer));
+    }
+  };
+  try {
+    const stream = await openai.responses.create({ ...request, stream: true });
+    for await (const event of stream) {
+      if (event.type === "response.output_text.delta") {
+        text += event.delta;
+        pushAnswerSoFar();
+      } else if (event.type === "response.failed" || event.type === "error") {
+        throw new Error(event.response?.error?.message || event.message || "The model stopped with an error.");
+      }
+    }
+    return text;
+  } catch (error) {
+    io.emit("analysis:update", latestAnalysis);
+    throw error;
+  }
+}
+
 /** Runs the analysis model on one image and makes the result the live analysis. */
 async function analyzeImage(mimeType, imageBytes, prompt) {
-  const completion = await openai.responses.create(
+  const outputText = await streamAnswerText(
     modelRequest(SYSTEM_PROMPT, [
       { type: "input_text", text: prompt },
       { type: "input_image", image_url: `data:${mimeType};base64,${imageBytes.toString("base64")}` },
@@ -266,7 +341,7 @@ async function analyzeImage(mimeType, imageBytes, prompt) {
   commitAnalysis({
     id: crypto.randomUUID(),
     createdAt: new Date().toISOString(),
-    ...normalizeAnalysisShape(parseModelOutput(completion.output_text)),
+    ...normalizeAnalysisShape(parseModelOutput(outputText)),
   });
   return latestAnalysis;
 }
@@ -365,7 +440,7 @@ app.post("/api/settings", requireThisMac, express.json(), (req, res) => {
   return res.json(aiSettings);
 });
 
-/** One JPEG frame from the Mac app's "Share to phone"; the app sends about one a second while sharing. */
+/** One JPEG frame from the Mac app's "Share to phone"; the app sends one whenever the screen changes. */
 app.post(
   "/api/frame",
   requireThisMac,
@@ -376,7 +451,7 @@ app.post(
       return res.status(400).json({ error: "Send one JPEG frame with Content-Type: image/jpeg." });
     }
     storeFrame(req.body, MAC_APP_SENDER_ID);
-    io.emit("screen:frame", req.body);
+    relayFrame(MAC_APP_SENDER_ID);
     return res.status(204).end();
   },
 );

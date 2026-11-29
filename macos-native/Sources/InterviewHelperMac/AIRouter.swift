@@ -6,18 +6,18 @@ import InterviewHelperCore
 @MainActor
 enum AIRouter {
     static func analyze(
-        screenshotPng: Data,
+        screenshotJPEG: Data,
         prompt: String,
         settings: ModelSettings,
         onRetry: @escaping RetryObserver
     ) async throws -> ScreenAnalysis {
         try await LocalServer.route(
-            LocalServer.analyzeRequest(screenshotPng: screenshotPng, prompt: prompt),
+            LocalServer.analyzeRequest(screenshotJPEG: screenshotJPEG, prompt: prompt),
             parse: LocalServer.parseAnalysis,
             useOwnKey: OwnAPIKey.isOn()
         ) { apiKey in
             try await OpenAIAnalyzer.analyze(
-                screenshotPng: screenshotPng,
+                screenshotJPEG: screenshotJPEG,
                 prompt: prompt,
                 apiKey: apiKey,
                 model: settings.model,

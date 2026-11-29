@@ -52,10 +52,10 @@ struct PromptContractTests {
     }
 
     @Test func test_improvePrompt_matchesNodeFormat() {
-        let analysis = ScreenAnalysis(summary: "S", question: "Q", solution: "Sol", codeSnippet: "C", explanation: "E", algorithmWhy: "W", timeComplexity: "T", spaceComplexity: "M")
+        let analysis = ScreenAnalysis(summary: "S", question: "Q", solution: "Sol", codeSnippet: "C", timeComplexity: "T", spaceComplexity: "M")
         let expected = AnalysisContract.improveInstructions + "\n\n" + [
             "Current question: Q", "Current summary: S", "Current solution: Sol", "Current codeSnippet: C",
-            "Current explanation: E", "Current algorithmWhy: W", "Current timeComplexity: T", "Current spaceComplexity: M",
+            "Current timeComplexity: T", "Current spaceComplexity: M",
         ].joined(separator: "\n")
         #expect(OpenAIAnalyzer.improvePrompt(for: analysis) == expected)
     }

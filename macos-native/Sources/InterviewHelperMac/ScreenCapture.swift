@@ -18,25 +18,34 @@ enum ScreenCapture {
         }
     }
 
+    /// "Share to phone" reuses the list of displays and apps for this long instead of asking macOS on every frame.
+    private static let screenListLifetime: Duration = .seconds(2)
+    private static var screenList: (content: SCShareableContent, fetchedAt: ContinuousClock.Instant)?
+
     static func hasPermission() -> Bool {
         CGPreflightScreenCaptureAccess() || CGRequestScreenCaptureAccess()
     }
 
-    /// PNG of the display under the cursor, excluding Interview Helper's own windows, downscaled to `CaptureSizing`.
+    /// JPEG of the display under the cursor, excluding Interview Helper's own windows, downscaled to `CaptureSizing`.
+    /// About a third of a PNG's size, so the upload to OpenAI is quicker, with text still sharp.
     static func captureDisplayUnderCursor() async throws -> Data {
-        try encode(try await captureImageUnderCursor(), as: .png, properties: [:])
+        try encode(
+            try await captureImageUnderCursor(reuseScreenList: false),
+            as: .jpeg,
+            properties: [.compressionFactor: CaptureSizing.analysisJPEGQuality]
+        )
     }
 
-    /// The same capture as a JPEG, much smaller than a PNG, for "Share to phone" (a few frames a second).
+    /// The same capture at a lower quality for "Share to phone" (a few frames a second).
     static func captureJPEGUnderCursor() async throws -> Data {
         try encode(
-            try await captureImageUnderCursor(),
+            try await captureImageUnderCursor(reuseScreenList: true),
             as: .jpeg,
             properties: [.compressionFactor: PhoneShare.jpegQuality]
         )
     }
 
-    private static func captureImageUnderCursor() async throws -> CGImage {
+    private static func captureImageUnderCursor(reuseScreenList: Bool) async throws -> CGImage {
         let mousePoint = NSEvent.mouseLocation
         guard let screen = NSScreen.screens.first(where: { $0.frame.contains(mousePoint) }) ?? NSScreen.main,
               let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber
@@ -46,7 +55,7 @@ enum ScreenCapture {
         let displayID = CGDirectDisplayID(number.uint32Value)
         let scale = screen.backingScaleFactor
 
-        let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+        let content = try await currentScreenList(reuseRecent: reuseScreenList)
         guard let display = content.displays.first(where: { $0.displayID == displayID }) else {
             throw CaptureError.noDisplay
         }
@@ -64,6 +73,17 @@ enum ScreenCapture {
         config.showsCursor = false
 
         return try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+    }
+
+    /// Displays and apps to capture from. Own windows are excluded by app, so a reused list still hides them; a new
+    /// display shows up within `screenListLifetime`.
+    private static func currentScreenList(reuseRecent: Bool) async throws -> SCShareableContent {
+        if reuseRecent, let screenList, screenList.fetchedAt.duration(to: .now) < screenListLifetime {
+            return screenList.content
+        }
+        let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+        screenList = (content, .now)
+        return content
     }
 
     private static func encode(

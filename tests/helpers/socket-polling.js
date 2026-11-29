@@ -4,6 +4,9 @@ const PACKET_SEPARATOR = "\x1e";
 const SOCKET_CONNECT = "40";
 const SOCKET_EVENT = "42";
 const SOCKET_BINARY_EVENT = "451-";
+const SOCKET_ACK = "43";
+/** A binary event the server wants confirmed: "451-<ack id>[...]". */
+const CONFIRMABLE_BINARY_EVENT = /^451-(\d+)\[/;
 const ENGINE_CLOSE = "1";
 const BINARY_PREFIX = "b";
 
@@ -41,12 +44,29 @@ function createPollingClient(baseUrl) {
     await send(sid, `${SOCKET_EVENT}${JSON.stringify([event, value])}`);
   }
 
+  /** Confirms every frame among `packets`, as the viewer page does, so the server sends the next one. */
+  async function confirmFrames(sid, packets) {
+    for (const packet of packets) {
+      const match = CONFIRMABLE_BINARY_EVENT.exec(packet);
+      if (match) {
+        await send(sid, `${SOCKET_ACK}${match[1]}[]`);
+      }
+    }
+  }
+
+  /** Connects like the viewer page: any frame received on connect is confirmed at once. */
+  async function connectViewer() {
+    const viewer = await connect();
+    await confirmFrames(viewer.sid, viewer.packets);
+    return viewer;
+  }
+
   /** Closes the session, as when a tab is closed; the server sees the socket disconnect. */
   async function close(sid) {
     await send(sid, ENGINE_CLOSE);
   }
 
-  return { close, connect, poll, emit, emitBinary };
+  return { close, confirmFrames, connect, connectViewer, poll, emit, emitBinary };
 }
 
 function eventNames(packets) {

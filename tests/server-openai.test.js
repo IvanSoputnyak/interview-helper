@@ -18,24 +18,53 @@ let fakeOpenAI;
 let baseUrl = "";
 let server;
 
+/** A model reply with every schema field, in the contract's order (the order a streamed answer is written in). */
 function analysisJSON(fields) {
-  return JSON.stringify({
-    summary: "",
-    question: "",
-    solution: "",
-    codeSnippet: "",
-    explanation: "",
-    algorithmWhy: "",
-    timeComplexity: "",
-    spaceComplexity: "",
-    detectedContentType: "coding_problem",
-    ...fields,
-  });
+  const empty = Object.fromEntries(contract.fields.map((field) => [field.key, ""]));
+  return JSON.stringify({ ...empty, detectedContentType: "coding_problem", ...fields });
 }
 
-/** Queue the next fake model reply for one request kind: output text, optional delay, optional HTTP status. */
-function replyWith(kind, text, { delayMs = 0, status = 200 } = {}) {
-  fakeReplies[kind].push({ text, delayMs, status });
+/** Socket events ([name, payload]) a viewer receives until `lastEvent` arrives. */
+async function viewerEventsUntil(client, sid, lastEvent) {
+  const events = [];
+  while (!events.some(([name]) => name === lastEvent)) {
+    const packets = await client.poll(sid);
+    for (const packet of packets.filter((p) => p.startsWith("42["))) {
+      events.push(JSON.parse(packet.slice(2)));
+    }
+  }
+  return events;
+}
+
+/**
+ * Queue the next fake model reply for one request kind: output text, optional delay, optional HTTP status. A streamed
+ * request gets the text in `chunks` pieces, `chunkDelayMs` apart; `failAfterChunks` ends it with response.failed.
+ */
+function replyWith(kind, text, { delayMs = 0, status = 200, chunks = 3, chunkDelayMs = 0, failAfterChunks = null } = {}) {
+  fakeReplies[kind].push({ text, delayMs, status, chunks, chunkDelayMs, failAfterChunks });
+}
+
+/** `text` cut into `count` pieces of about equal length. */
+function splitText(text, count) {
+  const size = Math.ceil(text.length / count) || 1;
+  return Array.from({ length: Math.ceil(text.length / size) }, (_, index) => text.slice(index * size, (index + 1) * size));
+}
+
+/** Server-sent events like the Responses API with stream: true: text deltas, then completed (or failed). */
+async function streamReply(res, reply) {
+  const send = (event) => res.write(`event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`);
+  res.writeHead(200, { "content-type": "text/event-stream" });
+  const pieces = splitText(reply.text, reply.chunks);
+  for (const [index, delta] of pieces.entries()) {
+    if (reply.failAfterChunks === index) {
+      send({ type: "response.failed", response: { ...responsesBody(""), status: "failed", error: { message: "model failed" } } });
+      return res.end();
+    }
+    send({ type: "response.output_text.delta", delta });
+    await new Promise((resolve) => setTimeout(resolve, reply.chunkDelayMs));
+  }
+  send({ type: "response.completed", response: responsesBody(reply.text) });
+  return res.end();
 }
 
 function responsesBody(text) {
@@ -67,6 +96,9 @@ function startFakeOpenAI() {
       const queue = fakeReplies[request.text?.format?.name ?? EXPLAIN];
       const reply = queue.shift() || { text: analysisJSON({ summary: "unscripted reply" }), delayMs: 0, status: 200 };
       setTimeout(() => {
+        if (request.stream && reply.status === 200) {
+          return streamReply(res, { chunks: 3, chunkDelayMs: 0, failAfterChunks: null, ...reply });
+        }
         res.writeHead(reply.status, { "content-type": "application/json" });
         const body = reply.status === 200 ? responsesBody(reply.text) : { error: { message: reply.text } };
         res.end(JSON.stringify(body));
@@ -496,4 +528,49 @@ test("analyze does not retry a permanent OpenAI 400", async () => {
   const { status } = await analyze();
   assert.equal(status, 500);
   assert.equal(fakeRequests.length - before, 1);
+});
+
+test("analyze asks OpenAI to stream the answer", async () => {
+  replyWith(ANALYZE, analysisJSON({ summary: "s" }));
+  await analyze();
+  assert.equal(fakeRequests.at(-1).stream, true);
+});
+
+test("while the answer is written, viewers get the summary and code so far before the full answer", async () => {
+  const client = createPollingClient(baseUrl);
+  const viewer = await client.connect();
+  replyWith(ANALYZE, analysisJSON({ summary: "Use a map", codeSnippet: "seen = {}\nreturn seen" }), {
+    chunks: 8,
+    chunkDelayMs: 200,
+  });
+
+  const [events] = await Promise.all([viewerEventsUntil(client, viewer.sid, "analysis:update"), analyze()]);
+
+  const partials = events.filter(([name]) => name === "analysis:partial").map(([, answer]) => answer);
+  assert.ok(partials.length >= 2, `expected several partial answers, got ${partials.length}`);
+  assert.ok(partials.some((answer) => answer.summary === "Use a map" && answer.codeSnippet.startsWith("seen")));
+  assert.deepEqual(Object.keys(partials[0]).sort(), ["codeSnippet", "summary"]);
+});
+
+test("a stream that fails midway puts viewers back on the live answer", async () => {
+  replyWith(ANALYZE, analysisJSON({ summary: "Live one" }));
+  const live = (await analyze()).body;
+  const client = createPollingClient(baseUrl);
+  const viewer = await client.connect();
+  replyWith(ANALYZE, analysisJSON({ summary: "Never finished", codeSnippet: "x = 1" }), {
+    chunks: 6,
+    chunkDelayMs: 200,
+    failAfterChunks: 4,
+  });
+
+  const [events, { status }] = await Promise.all([
+    viewerEventsUntil(client, viewer.sid, "analysis:partial").then(async (seen) => [
+      ...seen,
+      ...(await viewerEventsUntil(client, viewer.sid, "analysis:update")),
+    ]),
+    analyze(),
+  ]);
+
+  assert.equal(status, 500);
+  assert.equal(events.filter(([name]) => name === "analysis:update").at(-1)[1].id, live.id);
 });

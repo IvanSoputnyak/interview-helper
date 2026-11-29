@@ -47,35 +47,22 @@
     "summary",
     "solution",
     "codeSnippet",
-    "explanation",
-    "algorithmWhy",
     "timeComplexity",
     "spaceComplexity"
   ],
   "fields": [
     {
+      "key": "detectedContentType",
+      "description": "The kind of task on screen: code_task covers any other code work (explain, refactor, write tests or a query).",
+      "enum": ["coding_problem", "code_review", "code_fix", "code_task", "system_design", "multiple_choice", "other"]
+    },
+    {
       "key": "summary",
       "description": "One line in plain words: the answer or verdict. For a challenge, what the code does and the key idea; for a review, what is wrong (e.g. 2 bugs, 1 slow spot); for a fix, the cause. If the task is cut off or unclear, say what is missing."
     },
     {
-      "key": "question",
-      "description": "The task as read from the screen (problem statement, request, or error message), including constraints and examples if visible. Copy numbers and names exactly."
-    },
-    {
-      "key": "solution",
-      "description": "2-4 short lines in plain words: the approach for a challenge; for a review or fix, one issue or change per line, naming the line or function it is in; for a design, the main parts; for multiple choice, why the other options are wrong."
-    },
-    {
       "key": "codeSnippet",
       "description": "The code the task needs: the complete solution, the corrected code, or the code asked for, runnable with any imports it needs and using the names and signatures shown on screen. Empty when the task needs no code. Formatted the standard way for the language (4-space indents in Python), with lines kept under 80 characters where natural. Raw code only: no markdown fences and no prose around it."
-    },
-    {
-      "key": "explanation",
-      "description": "Take one small example input and walk through it step by step, as if explaining to a friend who has never coded: plain everyday words, one short sentence per step, saying what the code looks at and what it remembers at each step, and ending with the answer. For a review or fix, show where the original code goes wrong on that input; for a design, follow one request through the parts."
-    },
-    {
-      "key": "algorithmWhy",
-      "description": "In plain words: why this idea works, and why the obvious try-everything approach would be too slow. For a review or fix: why each problem matters; for a design: the main trade-offs."
     },
     {
       "key": "timeComplexity",
@@ -86,9 +73,12 @@
       "description": "Big-O extra memory, then what it means in a few plain words, e.g. O(n): remembers up to one entry per number. Empty when speed does not matter for the task."
     },
     {
-      "key": "detectedContentType",
-      "description": "The kind of task on screen: code_task covers any other code work (explain, refactor, write tests or a query).",
-      "enum": ["coding_problem", "code_review", "code_fix", "code_task", "system_design", "multiple_choice", "other"]
+      "key": "solution",
+      "description": "2-4 short lines in plain words: the approach for a challenge; for a review or fix, one issue or change per line, naming the line or function it is in; for a design, the main parts and trade-offs; for multiple choice, why the other options are wrong."
+    },
+    {
+      "key": "question",
+      "description": "The task as read from the screen (problem statement, request, or error message), including constraints and examples if visible. Copy numbers and names exactly."
     }
   ]
 }

@@ -82,7 +82,7 @@ test("screen:stop from another device does not stop sharing", NEEDS_LAN, async (
 });
 
 test("a frame shared by one socket is relayed to an already connected viewer", async () => {
-  const viewer = await client.connect();
+  const viewer = await client.connectViewer();
   const broadcaster = await client.connect();
   const frame = Buffer.from([0xff, 0xd8, 1, 2, 3]);
 
@@ -176,12 +176,40 @@ function postFrame(bytes, { url = baseUrl, type = "image/jpeg" } = {}) {
 }
 
 test("a frame from the Mac app reaches an already connected viewer", async () => {
-  const viewer = await client.connect();
+  const viewer = await client.connectViewer();
   const frame = Buffer.from([0xff, 0xd8, 20]);
 
   await postFrame(frame);
 
   assertSameFrame(binaryAttachment(await client.poll(viewer.sid)), frame);
+});
+
+test("a viewer still receiving a frame gets only the newest one once it confirms, skipping the ones between", async () => {
+  const viewer = await client.connectViewer();
+  await postFrame(Buffer.from([0xff, 0xd8, 30]));
+  const firstFramePackets = await client.poll(viewer.sid);
+  await postFrame(Buffer.from([0xff, 0xd8, 31]));
+  const newest = Buffer.from([0xff, 0xd8, 32]);
+  await postFrame(newest);
+
+  await client.confirmFrames(viewer.sid, firstFramePackets);
+
+  assertSameFrame(binaryAttachment(await client.poll(viewer.sid)), newest);
+});
+
+test("a frame held back for a slow viewer is dropped when sharing stops", async () => {
+  const viewer = await client.connectViewer();
+  await postFrame(Buffer.from([0xff, 0xd8, 33]));
+  const firstFramePackets = await client.poll(viewer.sid);
+  await postFrame(Buffer.from([0xff, 0xd8, 34]));
+  await fetch(`${baseUrl}/api/frame/stop`, { method: "POST" });
+  await client.poll(viewer.sid);
+
+  await client.confirmFrames(viewer.sid, firstFramePackets);
+  const nextShare = Buffer.from([0xff, 0xd8, 35]);
+  await postFrame(nextShare);
+
+  assertSameFrame(binaryAttachment(await client.poll(viewer.sid)), nextShare);
 });
 
 test("a viewer that connects after the Mac app sent a frame receives it at once", async () => {

@@ -5,13 +5,11 @@
   /** Coding challenges and any task without its own titles below. */
   const DEFAULT_TITLES = {
     solution: "Steps",
-    algorithmWhy: "Why this works",
-    explanation: "Example, step by step",
   };
   const TITLES_BY_CONTENT_TYPE = {
-    code_review: { solution: "Issues", algorithmWhy: "Why it matters" },
-    code_fix: { solution: "What to fix", algorithmWhy: "Why it broke" },
-    system_design: { solution: "Main parts", algorithmWhy: "Trade-offs", explanation: "One request, step by step" },
+    code_review: { solution: "Issues" },
+    code_fix: { solution: "What to fix" },
+    system_design: { solution: "Main parts" },
     multiple_choice: { solution: "Why not the others" },
   };
 

@@ -4,25 +4,18 @@ const assert = require("node:assert/strict");
 const { sectionTitle } = require("../public/section-titles");
 const contract = require("../shared/analysis-contract.json");
 
-const FOLDED_FIELDS = ["solution", "algorithmWhy", "explanation"];
+const FOLDED_FIELDS = ["solution"];
 
-test("a coding challenge keeps the original titles", () => {
-  assert.deepEqual(FOLDED_FIELDS.map((field) => sectionTitle("coding_problem", field)), [
-    "Steps",
-    "Why this works",
-    "Example, step by step",
-  ]);
+test("a coding challenge shows its approach as steps", () => {
+  assert.equal(sectionTitle("coding_problem", "solution"), "Steps");
 });
 
-test("a code review lists issues and why they matter", () => {
-  assert.deepEqual([sectionTitle("code_review", "solution"), sectionTitle("code_review", "algorithmWhy")], [
-    "Issues",
-    "Why it matters",
-  ]);
+test("a code review lists issues", () => {
+  assert.equal(sectionTitle("code_review", "solution"), "Issues");
 });
 
-test("a type without its own title for a field falls back to the default", () => {
-  assert.equal(sectionTitle("code_review", "explanation"), "Example, step by step");
+test("a type without its own title falls back to the default", () => {
+  assert.equal(sectionTitle("code_task", "solution"), "Steps");
 });
 
 test("an unknown content type uses the default titles", () => {

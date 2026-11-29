@@ -41,14 +41,14 @@ public enum OpenAIAnalyzer {
     }
 
     public static func analyze(
-        screenshotPng: Data,
+        screenshotJPEG: Data,
         prompt: String,
         apiKey: String,
         model: String = defaultModel,
         reasoningEffort: ReasoningEffort? = nil,
         onRetry: RetryObserver? = nil
     ) async throws -> ScreenAnalysis {
-        let dataUrl = "data:image/png;base64,\(screenshotPng.base64EncodedString())"
+        let dataUrl = "data:image/jpeg;base64,\(screenshotJPEG.base64EncodedString())"
         let body = try requestBody(
             model: model,
             reasoningEffort: reasoningEffort,

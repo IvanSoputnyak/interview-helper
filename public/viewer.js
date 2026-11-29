@@ -139,6 +139,22 @@ function updateLiveStatus() {
   liveStatusEl.textContent = `No new frame for ${Math.round(ageMs / 1000)}s (${reason}) · last ${frameTime}`;
 }
 
+/**
+ * The answer while the model is still writing it: the summary and code so far. The full answer replaces it when done
+ * (analysis:update); until then it has no id, so Improve and Explain results for the old answer are not shown on it.
+ */
+function renderAnswerSoFar({ summary, codeSnippet }) {
+  explainedCardEl.hidden = true;
+  shownAnalysisId = null;
+  answerEl.hidden = false;
+  summaryEl.textContent = summary || "Writing the answer…";
+  renderCode(codeSnippet || "");
+  complexityEl.hidden = true;
+  for (const detailEl of detailEls) {
+    detailEl.hidden = true;
+  }
+}
+
 /** Shown only while offline: a healthy connection needs no line on a small screen. */
 function showConnection(text, isOffline) {
   connectionStatusEl.textContent = text;
@@ -267,7 +283,12 @@ function connect() {
   // server pushes the latest analysis and shared-screen frame, so the page resyncs with no reload.
   socket = io();
   socket.on("analysis:update", renderAnalysis);
-  socket.on("screen:frame", renderFrame);
+  socket.on("analysis:partial", renderAnswerSoFar);
+  // Confirming each frame tells the server to send the next (newest) one, so frames never queue on slow Wi-Fi.
+  socket.on("screen:frame", (frame, confirm) => {
+    renderFrame(frame);
+    confirm?.();
+  });
   socket.on("screen:stop", clearFrame);
   socket.on("connect", () => showConnection("Connected", false));
   socket.on("disconnect", () => showConnection("Connection lost · reconnecting…", true));

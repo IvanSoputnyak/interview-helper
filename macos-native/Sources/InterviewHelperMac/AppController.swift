@@ -136,9 +136,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuItemValidation
 
         Task { @MainActor in
             defer { isCapturing = false }
-            let pngData: Data
+            let jpegData: Data
             do {
-                pngData = try await ScreenCapture.captureDisplayUnderCursor()
+                jpegData = try await ScreenCapture.captureDisplayUnderCursor()
             } catch {
                 updateStatus("Capture failed")
                 NSAlert.show(title: "Capture failed", message: error.localizedDescription)
@@ -148,7 +148,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuItemValidation
             updateStatus("Analyzing...")
             do {
                 let analysis = try await AIRouter.analyze(
-                    screenshotPng: pngData,
+                    screenshotJPEG: jpegData,
                     prompt: prompt,
                     settings: settings,
                     onRetry: { event in self.updateStatus(event.displayText) }
