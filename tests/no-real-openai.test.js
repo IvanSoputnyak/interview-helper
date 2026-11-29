@@ -1,9 +1,13 @@
-// Guards from helpers/block-real-openai.js, which package.json preloads into every test file.
+// Guards from helpers/isolate-tests.js, which package.json preloads into every test file.
 const test = require("node:test");
 const assert = require("node:assert/strict");
 
 test("the real OpenAI key from .env is not visible to tests", () => {
   assert.equal(process.env.OPENAI_API_KEY, "");
+});
+
+test("tests use a throwaway settings file, never the one the Mac app saved", () => {
+  assert.match(process.env.SETTINGS_PATH, /ih-test-settings-/);
 });
 
 test("a request to the real OpenAI API is refused without touching the network", async () => {

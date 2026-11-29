@@ -152,7 +152,7 @@ test("analyze-screen before any frame is shared answers a retryable 503", async 
 
 test("analyze-screen before any frame is shared says how to start sharing", async () => {
   const { body } = await analyzeScreen();
-  assert.match(body.error, /Start sharing/);
+  assert.match(body.error, /Share to phone/);
 });
 
 test.after(async () => {
@@ -170,6 +170,48 @@ test("every model request uses low reasoning effort by default", async () => {
   replyWith(ANALYZE, analysisJSON({ summary: "s", question: "Two sum" }));
   await analyze();
   assert.deepEqual(fakeRequests.at(-1).reasoning, { effort: "low" });
+});
+
+/** Saves model settings the way the Mac app's Settings window does. */
+function saveAISettings(settings) {
+  return postJSON("/api/settings", settings);
+}
+
+const DEFAULT_AI_SETTINGS = { model: contract.defaultModel, reasoningEffort: contract.defaultReasoningEffort };
+
+test("a model chosen in the Mac app is used for the next phone request", async (t) => {
+  t.after(() => saveAISettings(DEFAULT_AI_SETTINGS));
+  await saveAISettings({ model: "gpt-6.2-sol", reasoningEffort: "low" });
+  replyWith(ANALYZE, analysisJSON({ question: "Two sum" }));
+  await analyze();
+  assert.equal(fakeRequests.at(-1).model, "gpt-6.2-sol");
+});
+
+test("a reasoning effort chosen in the Mac app is used for the next request", async (t) => {
+  t.after(() => saveAISettings(DEFAULT_AI_SETTINGS));
+  await saveAISettings({ model: contract.defaultModel, reasoningEffort: "high" });
+  replyWith(ANALYZE, analysisJSON({ question: "Two sum" }));
+  await analyze();
+  assert.deepEqual(fakeRequests.at(-1).reasoning, { effort: "high" });
+});
+
+test("saved settings are written to the settings file so a restart keeps them", async (t) => {
+  t.after(() => saveAISettings(DEFAULT_AI_SETTINGS));
+  await saveAISettings({ model: "gpt-6.1-terra", reasoningEffort: "medium" });
+  const saved = JSON.parse(require("fs").readFileSync(process.env.SETTINGS_PATH, "utf8"));
+  assert.deepEqual(saved, { model: "gpt-6.1-terra", reasoningEffort: "medium" });
+});
+
+test("a model that is not on the list is rejected and the current one kept", async () => {
+  const { status } = await saveAISettings({ model: "gpt-4o", reasoningEffort: "low" });
+  replyWith(ANALYZE, analysisJSON({ question: "Two sum" }));
+  await analyze();
+  assert.deepEqual([status, fakeRequests.at(-1).model], [400, contract.defaultModel]);
+});
+
+test("health reports the model and effort in use", async () => {
+  const health = await (await fetch(`${baseUrl}/api/health`)).json();
+  assert.deepEqual([health.model, health.reasoningEffort], [contract.defaultModel, contract.defaultReasoningEffort]);
 });
 
 test("analyze sends the contract system prompt", async () => {
@@ -310,6 +352,34 @@ test("improve finishing after clear does not bring the answer back", async () =>
   assert.equal((await latest()).id, null);
 });
 
+test("improve with the id of the live answer (as the Mac app sends) improves it", async () => {
+  replyWith(ANALYZE, analysisJSON({ question: "Two sum" }));
+  const analyzed = (await analyze()).body;
+  replyWith(IMPROVE, analysisJSON({ question: "Two sum", codeSnippet: "better" }));
+  const { status, body } = await postJSON("/api/improve", { id: analyzed.id });
+  assert.deepEqual([status, body.codeSnippet], [200, "better"]);
+});
+
+test("improve for an answer that is no longer live is refused before calling the model", async () => {
+  replyWith(ANALYZE, analysisJSON({ question: "Two sum" }));
+  await analyze();
+  const requestsBefore = fakeRequests.length;
+  const { status } = await postJSON("/api/improve", { id: "an-older-answer" });
+  assert.deepEqual([status, fakeRequests.length], [409, requestsBefore]);
+});
+
+test("explain for an answer that is no longer live is refused with a message saying to capture again", async () => {
+  replyWith(ANALYZE, analysisJSON({ question: "Two sum" }));
+  await analyze();
+  const { status, body } = await postJSON("/api/explain", { id: "an-older-answer" });
+  assert.deepEqual([status, /Capture again/.test(body.error)], [409, true]);
+});
+
+test("an oversized settings body is refused with JSON 413", async () => {
+  const { status, body } = await postJSON("/api/settings", { model: "x".repeat(200 * 1024), reasoningEffort: "low" });
+  assert.deepEqual([status, /exceeds/.test(body.error)], [413, true]);
+});
+
 test("analyze sends exactly the default prompt", async () => {
   replyWith(ANALYZE, analysisJSON({ question: "Two sum" }));
   await analyze();
@@ -320,6 +390,15 @@ test("analyze-screen sends the latest shared frame as a JPEG image", async () =>
   const frame = Buffer.from([0xff, 0xd8, 0xff, 42]);
   await shareFrame(frame);
   replyWith(ANALYZE, analysisJSON({ question: "From the screen" }));
+  await analyzeScreen();
+  const image = fakeRequests.at(-1).input[1].content.find((part) => part.type === "input_image");
+  assert.equal(image.image_url, `data:image/jpeg;base64,${frame.toString("base64")}`);
+});
+
+test("analyze-screen sends the frame from the Mac app's Share to phone", async () => {
+  const frame = Buffer.from([0xff, 0xd8, 0xff, 43]);
+  await fetch(`${baseUrl}/api/frame`, { method: "POST", headers: { "content-type": "image/jpeg" }, body: frame });
+  replyWith(ANALYZE, analysisJSON({ question: "From the app" }));
   await analyzeScreen();
   const image = fakeRequests.at(-1).input[1].content.find((part) => part.type === "input_image");
   assert.equal(image.image_url, `data:image/jpeg;base64,${frame.toString("base64")}`);

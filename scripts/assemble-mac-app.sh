@@ -69,6 +69,8 @@ PY
 ENTITLEMENTS="$SWIFT_DIR/InterviewHelperMac.entitlements"
 if [[ -x "$(command -v codesign)" ]]; then
   echo "Signing with sandbox entitlements…"
+  # Finder/iCloud metadata (e.g. on an iCloud-synced Desktop) makes codesign fail with "detritus not allowed".
+  xattr -cr "$APP_DIR"
   codesign --force --sign - --entitlements "$ENTITLEMENTS" --timestamp=none "$APP_DIR"
 fi
 

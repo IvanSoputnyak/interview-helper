@@ -10,11 +10,10 @@ enum UDKeys {
 @MainActor
 final class SettingsWindowController: NSWindowController {
     private let apiKeyField = NSSecureTextField()
-    private let modelField = NSTextField()
+    private let modelPopup = NSPopUpButton()
     private let effortPopup = NSPopUpButton()
     private let historySizeField = NSTextField()
     private static let historySizeFieldWidth: CGFloat = 80
-    private static let defaultEffortTitle = "Default (model decides)"
     private static let contentWidth: CGFloat = 440
 
     init() {
@@ -48,7 +47,9 @@ final class SettingsWindowController: NSWindowController {
     @objc private func save() {
         do {
             try KeychainStore.saveAPIKey(apiKeyField.stringValue)
-            ModelSettings.save(model: modelField.stringValue, reasoningEffort: selectedEffort())
+            let settings = ModelSettings(model: selectedModel(), reasoningEffort: selectedEffort())
+            ModelSettings.save(settings)
+            AIRouter.sendSettingsToServer(settings)
             QAStore.saveMaxItems(QAStore.maxItems(fromFieldText: historySizeField.stringValue))
             window?.close()
         } catch {
@@ -66,24 +67,27 @@ final class SettingsWindowController: NSWindowController {
             return field
         }
 
-        let keyLabel = label("OpenAI API key")
+        let keyLabel = label("OpenAI API key (optional)")
         apiKeyField.translatesAutoresizingMaskIntoConstraints = false
         apiKeyField.placeholderString = "sk-…"
         apiKeyField.focusRingType = .default
 
-        let modelLabel = label("Model")
-        modelField.translatesAutoresizingMaskIntoConstraints = false
-        modelField.placeholderString = OpenAIAnalyzer.defaultModel
+        let modelLabel = label("Model (used by the phone too)")
+        modelPopup.translatesAutoresizingMaskIntoConstraints = false
+        modelPopup.addItems(withTitles: ModelSettings.modelChoices.map(\.label))
 
         let effortLabel = label("Reasoning effort (higher = better answers, slower, costlier)")
         effortPopup.translatesAutoresizingMaskIntoConstraints = false
-        effortPopup.addItems(withTitles: [Self.defaultEffortTitle] + ReasoningEffort.allCases.map { $0.rawValue.capitalized })
+        effortPopup.addItems(withTitles: ReasoningEffort.allCases.map(Self.effortTitle))
 
         let historyLabel = label("History size (Q&A rows kept, \(QAStore.minItems)–\(QAStore.maxItemsLimit))")
         historySizeField.translatesAutoresizingMaskIntoConstraints = false
         historySizeField.placeholderString = "\(QAStore.defaultMaxItems)"
 
-        let hint = label("Your key stays in the Mac Keychain. Screenshots are sent only to OpenAI.")
+        let hint = label("Not needed while make start runs: the server uses the key in .env. A key saved here stays in the Mac Keychain and is used only when the server is off. Screenshots are sent only to OpenAI.")
+        // Labels stay on one line by default; this one is a few sentences.
+        hint.cell?.wraps = true
+        hint.preferredMaxLayoutWidth = Self.contentWidth - 2 * pad
         hint.font = NSFont.systemFont(ofSize: 11)
         hint.textColor = .secondaryLabelColor
 
@@ -92,7 +96,7 @@ final class SettingsWindowController: NSWindowController {
         saveButton.keyEquivalent = "\r"
         saveButton.translatesAutoresizingMaskIntoConstraints = false
 
-        for view in [keyLabel, apiKeyField, modelLabel, modelField, effortLabel, effortPopup, historyLabel, historySizeField, hint, saveButton] {
+        for view in [keyLabel, apiKeyField, modelLabel, modelPopup, effortLabel, effortPopup, historyLabel, historySizeField, hint, saveButton] {
             content.addSubview(view)
         }
 
@@ -104,13 +108,12 @@ final class SettingsWindowController: NSWindowController {
             apiKeyField.topAnchor.constraint(equalTo: keyLabel.bottomAnchor, constant: 6),
             modelLabel.leadingAnchor.constraint(equalTo: keyLabel.leadingAnchor),
             modelLabel.topAnchor.constraint(equalTo: apiKeyField.bottomAnchor, constant: 12),
-            modelField.leadingAnchor.constraint(equalTo: modelLabel.leadingAnchor),
-            modelField.trailingAnchor.constraint(equalTo: apiKeyField.trailingAnchor),
-            modelField.topAnchor.constraint(equalTo: modelLabel.bottomAnchor, constant: 6),
+            modelPopup.leadingAnchor.constraint(equalTo: modelLabel.leadingAnchor),
+            modelPopup.topAnchor.constraint(equalTo: modelLabel.bottomAnchor, constant: 6),
             hint.leadingAnchor.constraint(equalTo: keyLabel.leadingAnchor),
             hint.trailingAnchor.constraint(equalTo: apiKeyField.trailingAnchor),
             effortLabel.leadingAnchor.constraint(equalTo: keyLabel.leadingAnchor),
-            effortLabel.topAnchor.constraint(equalTo: modelField.bottomAnchor, constant: 12),
+            effortLabel.topAnchor.constraint(equalTo: modelPopup.bottomAnchor, constant: 12),
             effortPopup.leadingAnchor.constraint(equalTo: keyLabel.leadingAnchor),
             effortPopup.topAnchor.constraint(equalTo: effortLabel.bottomAnchor, constant: 6),
             historyLabel.leadingAnchor.constraint(equalTo: keyLabel.leadingAnchor),
@@ -128,28 +131,22 @@ final class SettingsWindowController: NSWindowController {
     private func loadValues() {
         apiKeyField.stringValue = KeychainStore.loadAPIKey() ?? ""
         let settings = ModelSettings.load()
-        modelField.stringValue = settings.model
-        effortPopup.selectItem(at: Self.popupIndex(for: settings.reasoningEffort))
+        modelPopup.selectItem(at: ModelSettings.modelChoices.firstIndex { $0.model == settings.model } ?? 0)
+        effortPopup.selectItem(at: ReasoningEffort.allCases.firstIndex(of: settings.reasoningEffort) ?? 0)
         historySizeField.integerValue = QAStore.maxItems
     }
 
-    private func selectedEffort() -> ReasoningEffort? {
-        Self.effort(atPopupIndex: effortPopup.indexOfSelectedItem)
+    private func selectedModel() -> String {
+        ModelSettings.modelChoices[max(modelPopup.indexOfSelectedItem, 0)].model
     }
 
-    // Popup rows: index 0 is "Default (model decides)" (nil), then `ReasoningEffort.allCases` in order.
-
-    private static func popupIndex(for effort: ReasoningEffort?) -> Int {
-        guard let effort, let position = ReasoningEffort.allCases.firstIndex(of: effort) else {
-            return 0
-        }
-        return position + 1
+    private func selectedEffort() -> ReasoningEffort {
+        ReasoningEffort.allCases[max(effortPopup.indexOfSelectedItem, 0)]
     }
 
-    private static func effort(atPopupIndex index: Int) -> ReasoningEffort? {
-        guard index > 0, index <= ReasoningEffort.allCases.count else {
-            return nil
-        }
-        return ReasoningEffort.allCases[index - 1]
+    /// "Low (default, fastest)", "Medium", "High".
+    private static func effortTitle(_ effort: ReasoningEffort) -> String {
+        let name = effort.rawValue.capitalized
+        return effort == .default ? "\(name) (default, fastest)" : name
     }
 }

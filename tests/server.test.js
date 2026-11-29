@@ -123,6 +123,15 @@ test("clear with nothing on screen returns the empty state", async () => {
   assert.deepEqual([response.status, (await response.json()).id], [200, null]);
 });
 
+test("another device cannot change the model", NEEDS_LAN, async () => {
+  const response = await fetch(`${phoneUrl}/api/settings`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ model: "gpt-6.2-sol", reasoningEffort: "high" }),
+  });
+  assert.equal(response.status, 403);
+});
+
 test("the share page opens on this Mac", async () => {
   assert.equal((await fetch(`${baseUrl}/broadcast`)).status, 200);
 });

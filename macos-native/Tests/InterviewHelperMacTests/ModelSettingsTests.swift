@@ -16,8 +16,8 @@ struct ModelSettingsTests {
         #expect(ModelSettings.load(from: makeDefaults()).model == OpenAIAnalyzer.defaultModel)
     }
 
-    @Test func test_load_whenNothingStored_hasNoReasoningEffort() {
-        #expect(ModelSettings.load(from: makeDefaults()).reasoningEffort == nil)
+    @Test func test_load_whenNothingStored_usesContractDefaultEffort() {
+        #expect(ModelSettings.load(from: makeDefaults()).reasoningEffort.rawValue == AnalysisContract.defaultReasoningEffort)
     }
 
     @Test func test_load_whenEffortStored_returnsIt() {
@@ -26,10 +26,16 @@ struct ModelSettingsTests {
         #expect(ModelSettings.load(from: defaults).reasoningEffort == .high)
     }
 
-    @Test func test_load_whenStoredEffortUnknown_treatsAsDefault() {
+    @Test func test_load_whenStoredEffortUnknown_usesDefaultEffort() {
         let defaults = makeDefaults()
         defaults.set("turbo", forKey: ModelSettings.reasoningEffortKey)
-        #expect(ModelSettings.load(from: defaults).reasoningEffort == nil)
+        #expect(ModelSettings.load(from: defaults).reasoningEffort == .default)
+    }
+
+    @Test func test_load_whenModelFromListStored_returnsIt() {
+        let defaults = makeDefaults()
+        defaults.set("gpt-6.2-sol", forKey: ModelSettings.modelKey)
+        #expect(ModelSettings.load(from: defaults).model == "gpt-6.2-sol")
     }
 
     @Test func test_load_whenRetiredDefaultModelStored_usesCurrentDefault() {
@@ -38,30 +44,42 @@ struct ModelSettingsTests {
         #expect(ModelSettings.load(from: defaults).model == OpenAIAnalyzer.defaultModel)
     }
 
-    @Test func test_save_whenModelIsDefault_removesStoredModel() {
+    @Test func test_load_whenModelTypedIntoOlderVersionIsNotOnList_usesDefault() {
         let defaults = makeDefaults()
         defaults.set("gpt-6-astra", forKey: ModelSettings.modelKey)
-        ModelSettings.save(model: OpenAIAnalyzer.defaultModel, reasoningEffort: nil, to: defaults)
-        #expect(defaults.string(forKey: ModelSettings.modelKey) == nil)
+        #expect(ModelSettings.load(from: defaults).model == OpenAIAnalyzer.defaultModel)
     }
 
-    @Test func test_save_whenModelIsBlank_removesStoredModel() {
+    @Test func test_save_whenModelIsDefault_removesStoredModel() {
         let defaults = makeDefaults()
-        defaults.set("gpt-6-astra", forKey: ModelSettings.modelKey)
-        ModelSettings.save(model: "   ", reasoningEffort: nil, to: defaults)
+        defaults.set("gpt-6.2-sol", forKey: ModelSettings.modelKey)
+        ModelSettings.save(ModelSettings(model: OpenAIAnalyzer.defaultModel, reasoningEffort: .default), to: defaults)
         #expect(defaults.string(forKey: ModelSettings.modelKey) == nil)
     }
 
     @Test func test_save_whenEffortIsDefault_removesStoredEffort() {
         let defaults = makeDefaults()
         defaults.set("high", forKey: ModelSettings.reasoningEffortKey)
-        ModelSettings.save(model: OpenAIAnalyzer.defaultModel, reasoningEffort: nil, to: defaults)
+        ModelSettings.save(ModelSettings(model: OpenAIAnalyzer.defaultModel, reasoningEffort: .default), to: defaults)
         #expect(defaults.string(forKey: ModelSettings.reasoningEffortKey) == nil)
     }
 
-    @Test func test_saveThenLoad_withCustomValues_roundTrips() {
+    @Test func test_saveThenLoad_withChoicesFromTheLists_roundTrips() {
         let defaults = makeDefaults()
-        ModelSettings.save(model: " gpt-6-astra ", reasoningEffort: .low, to: defaults)
-        #expect(ModelSettings.load(from: defaults) == ModelSettings(model: "gpt-6-astra", reasoningEffort: .low))
+        let chosen = ModelSettings(model: "gpt-6.1-terra", reasoningEffort: .medium)
+        ModelSettings.save(chosen, to: defaults)
+        #expect(ModelSettings.load(from: defaults) == chosen)
+    }
+
+    @Test func test_modelChoices_startWithTheDefaultModel() {
+        #expect(ModelSettings.modelChoices.first?.model == OpenAIAnalyzer.defaultModel)
+    }
+
+    @Test func test_modelChoices_matchTheContract() {
+        #expect(ModelSettings.modelChoices.map(\.model) == AnalysisContract.modelChoices.map(\.model))
+    }
+
+    @Test func test_reasoningEfforts_matchTheContract() {
+        #expect(ReasoningEffort.allCases.map(\.rawValue) == AnalysisContract.reasoningEfforts)
     }
 }

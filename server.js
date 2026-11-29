@@ -3,7 +3,6 @@ const path = require("path");
 const crypto = require("crypto");
 const express = require("express");
 const multer = require("multer");
-const { execFile } = require("child_process");
 const { createServer } = require("http");
 const { Server } = require("socket.io");
 const OpenAI = require("openai");
@@ -29,19 +28,32 @@ const {
   isLoopbackAddress,
   lanAddresses,
 } = require("./lib/local-network");
+const { loadSettings, saveSettings, validSettings } = require("./lib/ai-settings");
+const contract = require("./shared/analysis-contract.json");
 
 const DEFAULT_PORT = Number(process.env.PORT) || 80;
-const MODEL = resolveModel(process.env.OPENAI_MODEL);
-/** "low" answered about twice as fast as the model default with the same correctness in our screenshot benchmarks. */
-const REASONING_EFFORT = process.env.OPENAI_REASONING_EFFORT || "low";
+/** Where the Mac app's model choice is kept across restarts (data/ is git-ignored). */
+const SETTINGS_PATH = process.env.SETTINGS_PATH || path.join(__dirname, "data", "settings.json");
+/**
+ * Until the Mac app saves a choice: .env, then the contract defaults. "low" effort answered about twice as fast as
+ * the model default with the same correctness in our screenshot benchmarks.
+ */
+const DEFAULT_AI_SETTINGS = {
+  model: resolveModel(process.env.OPENAI_MODEL),
+  reasoningEffort: process.env.OPENAI_REASONING_EFFORT || contract.defaultReasoningEffort,
+};
 const MAX_FILE_SIZE_BYTES = 8 * 1024 * 1024;
 /** One JPEG frame of the screen shared from /broadcast (a 2048px frame is usually well under 1 MB). */
 const MAX_FRAME_BYTES = 3 * 1024 * 1024;
 /** Socket message cap: a frame plus base64 overhead (+33%) when the polling transport is used. */
 const MAX_SOCKET_MESSAGE_BYTES = Math.ceil((MAX_FRAME_BYTES * 4) / 3) + 1024;
 const FRAME_MIME_TYPE = "image/jpeg";
+/** Sender id of frames from the Mac app's "Share to phone" (POST /api/frame), which has no socket to disconnect. */
+const MAC_APP_SENDER_ID = "mac-app";
 const NO_SHARED_SCREEN_MESSAGE =
-  "No shared screen yet. On the Mac, run make start and press Start sharing.";
+  "No shared screen yet. On the Mac, click IH → Share to phone.";
+const ANSWER_REPLACED_MESSAGE =
+  "This answer is no longer the live one (a phone cleared or replaced it, or the server was off). Capture again.";
 const ANALYZE_SCHEMA_NAME = "screen_analysis";
 const IMPROVE_SCHEMA_NAME = "screen_analysis_improved";
 const ALLOWED_IMAGE_TYPES = new Set([
@@ -74,6 +86,8 @@ const openai = process.env.OPENAI_API_KEY
 /** The state before any capture and after Clear: it has no id, so the phone hides the answer. */
 const NO_ANALYSIS = Object.freeze({ id: null, createdAt: null, ...pickAnalysisFields({ summary: "No analysis yet." }) });
 let latestAnalysis = NO_ANALYSIS;
+/** Model and reasoning effort for every request; changed by the Mac app's Settings (POST /api/settings). */
+let aiSettings = loadSettings(SETTINGS_PATH, DEFAULT_AI_SETTINGS);
 /** Latest JPEG frame of the shared screen, or null while nothing is being shared. */
 let latestFrame = null;
 /** Socket that sent `latestFrame`; when it disconnects (share tab closed) the frame is dropped. */
@@ -120,8 +134,8 @@ function commitAnalysis(analysis) {
 /** Responses API request; with `schemaName` the reply is the strict analysis JSON, without it plain text. */
 function modelRequest(system, content, schemaName) {
   const request = {
-    model: MODEL,
-    reasoning: { effort: REASONING_EFFORT },
+    model: aiSettings.model,
+    reasoning: { effort: aiSettings.reasoningEffort },
     input: [
       { role: "system", content: system },
       { role: "user", content },
@@ -139,13 +153,18 @@ function isValidFrame(frame) {
   return Buffer.isBuffer(frame) && frame.length > 0 && frame.length <= MAX_FRAME_BYTES;
 }
 
-/** Keeps the newest shared-screen frame and relays it to every other viewer; invalid payloads are dropped. */
+/** Makes `frame` the live picture; `senderId` lets the sharer's disconnect clear it again. */
+function storeFrame(frame, senderId) {
+  latestFrame = frame;
+  frameSenderId = senderId;
+}
+
+/** A frame from the browser share page: kept and relayed to every other viewer; invalid payloads are dropped. */
 function receiveFrame(socket, frame) {
   if (!isValidFrame(frame)) {
     return;
   }
-  latestFrame = frame;
-  frameSenderId = socket.id;
+  storeFrame(frame, socket.id);
   socket.broadcast.emit("screen:frame", frame);
 }
 
@@ -200,7 +219,8 @@ app.get("/api/health", (_req, res) => {
   res.json({
     ok: true,
     hasOpenAiKey: Boolean(openai),
-    model: MODEL,
+    model: aiSettings.model,
+    reasoningEffort: aiSettings.reasoningEffort,
     port: boundPort(DEFAULT_PORT),
   });
 });
@@ -276,14 +296,33 @@ app.post(
   }),
 );
 
+/**
+ * Snapshot of the live analysis for improve/explain (a concurrent analyze may replace latestAnalysis while the model
+ * runs), or null after replying why there is none. The Mac app sends the `id` of the answer its window shows, so it
+ * is refused (before paying for a model call) when a phone cleared or replaced that answer.
+ */
+function analysisToWorkOn(req, res, action) {
+  const current = latestAnalysis;
+  if (!current.id) {
+    res.status(400).json({ error: `No analysis to ${action} yet.` });
+    return null;
+  }
+  const expectedId = req.body?.id;
+  if (expectedId && expectedId !== current.id) {
+    res.status(409).json({ error: ANSWER_REPLACED_MESSAGE });
+    return null;
+  }
+  return current;
+}
+
 app.post(
   "/api/improve",
+  express.json(),
   requireOpenAI,
-  jsonRoute("Failed to improve solution.", async (_req, res) => {
-    // Snapshot: a concurrent /api/analyze may replace latestAnalysis while we await the model.
-    const current = latestAnalysis;
-    if (!current.id) {
-      return res.status(400).json({ error: "No analysis to improve yet." });
+  jsonRoute("Failed to improve solution.", async (req, res) => {
+    const current = analysisToWorkOn(req, res, "improve");
+    if (!current) {
+      return;
     }
 
     const completion = await openai.responses.create(
@@ -315,14 +354,48 @@ app.post("/api/clear", (_req, res) => {
   res.json(NO_ANALYSIS);
 });
 
+/** The Mac app's Settings: model and reasoning effort for the phone and the Mac, saved across restarts. */
+app.post("/api/settings", requireThisMac, express.json(), (req, res) => {
+  const settings = validSettings(req.body);
+  if (!settings) {
+    return res.status(400).json({ error: "Pick a model and reasoning effort from the lists in Settings." });
+  }
+  saveSettings(SETTINGS_PATH, settings);
+  aiSettings = settings;
+  return res.json(aiSettings);
+});
+
+/** One JPEG frame from the Mac app's "Share to phone"; the app sends about one a second while sharing. */
+app.post(
+  "/api/frame",
+  requireThisMac,
+  express.raw({ type: FRAME_MIME_TYPE, limit: MAX_FRAME_BYTES }),
+  (req, res) => {
+    // express.raw leaves the body unset for any other Content-Type.
+    if (!isValidFrame(req.body)) {
+      return res.status(400).json({ error: "Send one JPEG frame with Content-Type: image/jpeg." });
+    }
+    storeFrame(req.body, MAC_APP_SENDER_ID);
+    io.emit("screen:frame", req.body);
+    return res.status(204).end();
+  },
+);
+
+/** The Mac app stopped sharing (toggle off or quit): clear the picture on every viewer. */
+app.post("/api/frame/stop", requireThisMac, (_req, res) => {
+  clearFrame();
+  res.status(204).end();
+});
+
 /** Beginner walkthrough of the live analysis, as plain text (same prompt as the Mac app's "Explain simply"). */
 app.post(
   "/api/explain",
+  express.json(),
   requireOpenAI,
-  jsonRoute("Failed to explain solution.", async (_req, res) => {
-    const current = latestAnalysis;
-    if (!current.id) {
-      return res.status(400).json({ error: "No analysis to explain yet." });
+  jsonRoute("Failed to explain solution.", async (req, res) => {
+    const current = analysisToWorkOn(req, res, "explain");
+    if (!current) {
+      return;
     }
     const completion = await openai.responses.create(
       modelRequest(EXPLAIN_SYSTEM_PROMPT, [{ type: "input_text", text: buildExplainPrompt(current) }]),
@@ -335,8 +408,12 @@ app.post(
   }),
 );
 
-// Turn multer errors (oversized / non-image upload) into JSON instead of Express's HTML 500.
+// Turn upload errors (oversized / non-image screenshot, oversized frame) into JSON instead of Express's HTML pages.
 app.use((error, _req, res, next) => {
+  // express.raw / express.json body over its limit (a frame over MAX_FRAME_BYTES, an oversized settings body).
+  if (error.type === "entity.too.large") {
+    return res.status(413).json({ error: `Upload exceeds the ${Math.round(error.limit / 1024)} KB limit.` });
+  }
   if (error instanceof multer.MulterError) {
     const status = error.code === "LIMIT_FILE_SIZE" ? 413 : 400;
     const message =
@@ -363,7 +440,7 @@ module.exports = {
   parseModelOutput,
 };
 
-/** Prints where to open the viewer and the share page; with OPEN_SHARE_PAGE=1 (make start) opens the share page. */
+/** Prints where to open the viewer on the phone and how to share this Mac's screen. */
 function announceStarted(port) {
   // getDisplayMedia needs a secure context; http://localhost counts as one, the h.local address does not.
   const sharePageUrl = `http://${hostWithPort("localhost", port)}/broadcast`;
@@ -375,11 +452,8 @@ function announceStarted(port) {
   } else {
     console.log("Phone:  not on Wi-Fi or Ethernet, so phones cannot reach this Mac yet. Connect and restart.");
   }
-  console.log(`Mac:    ${sharePageUrl}   (press Start sharing there)`);
+  console.log(`Mac:    IH menu (top right) → Share to phone   (backup: ${sharePageUrl})`);
   console.log("If the phone cannot open it, allow Node through the firewall: System Settings → Network → Firewall.");
-  if (process.env.OPEN_SHARE_PAGE === "1") {
-    execFile("open", [sharePageUrl]);
-  }
 }
 
 if (require.main === module) {

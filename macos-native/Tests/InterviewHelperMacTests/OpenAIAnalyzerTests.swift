@@ -82,24 +82,6 @@ struct OpenAIAnalyzerParseTests {
 
 @Suite("OpenAIAnalyzer helpers")
 struct OpenAIAnalyzerHelperTests {
-    @Test func test_resolvedModel_whenNilOrBlank_returnsDefault() {
-        #expect(OpenAIAnalyzer.resolvedModel(nil) == OpenAIAnalyzer.defaultModel)
-        #expect(OpenAIAnalyzer.resolvedModel("") == OpenAIAnalyzer.defaultModel)
-        #expect(OpenAIAnalyzer.resolvedModel("   ") == OpenAIAnalyzer.defaultModel)
-    }
-
-    @Test func test_resolvedModel_whenRetiredDefault_returnsCurrentDefault() {
-        #expect(OpenAIAnalyzer.resolvedModel("gpt-4.1-mini") == OpenAIAnalyzer.defaultModel)
-    }
-
-    @Test func test_resolvedModel_whenDeliberateNonDefault_keepsIt() {
-        #expect(OpenAIAnalyzer.resolvedModel("gpt-6-astra") == "gpt-6-astra")
-    }
-
-    @Test func test_resolvedModel_whenCustomValuePadded_returnsTrimmed() {
-        #expect(OpenAIAnalyzer.resolvedModel(" gpt-5 ") == "gpt-5")
-    }
-
     @Test func test_improvedAnalysis_whenModelQuestionEmpty_keepsIdAndOriginalQuestion() {
         let current = ScreenAnalysis(id: "orig", question: "Two sum")
         let improved = OpenAIAnalyzer.improvedAnalysis(from: ["summary": "better", "question": ""], current: current)

@@ -1,6 +1,13 @@
 {
   "defaultModel": "gpt-6-luna",
   "retiredDefaultModels": ["gpt-4.1-mini"],
+  "modelChoices": [
+    { "model": "gpt-6-luna", "label": "gpt-6-luna: fastest" },
+    { "model": "gpt-6.1-terra", "label": "gpt-6.1-terra: balanced" },
+    { "model": "gpt-6.2-sol", "label": "gpt-6.2-sol: most careful, slower" }
+  ],
+  "reasoningEfforts": ["low", "medium", "high"],
+  "defaultReasoningEffort": "low",
   "systemPrompt": "You are an expert software engineer and technical interviewer. You read screenshots of a whole screen and do the task shown: solve coding challenges, review or fix code, explain code, write code or queries, and answer technical questions, with correct, efficient results. Read only what is really on screen; never guess numbers or rules you cannot read. Write for a beginner with no computer science background: plain everyday words, short sentences, no jargon. If a technical word is needed, say what it means in a few words.",
   "defaultAnalyzePrompt": [
     "Work out what task this screenshot asks for, then do exactly that task.",

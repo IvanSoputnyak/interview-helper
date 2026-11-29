@@ -24,7 +24,7 @@ const STALE_CHECK_INTERVAL_MS = 1000;
 const RECONNECT_AFTER_HIDDEN_MS = 5000;
 /** Languages interview problems are written in; auto-detection only picks among these, so short snippets guess better. */
 const CODE_LANGUAGES = ["python", "javascript", "typescript", "java", "cpp", "c", "csharp", "go", "kotlin", "swift", "ruby", "rust", "scala", "php", "sql"];
-const SHARING_STOPPED_TEXT = "Sharing stopped on the Mac. Press Start sharing there to see the screen again.";
+const SHARING_STOPPED_TEXT = "Sharing stopped on the Mac. Click IH → Share to phone there to see the screen again.";
 let shownAnalysisId = null;
 let liveFrameUrl = null;
 let lastFrameAt = null;

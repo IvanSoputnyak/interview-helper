@@ -17,6 +17,8 @@ const NEEDS_LAN = { skip: !LAN_ADDRESS && "no Wi-Fi/Ethernet address on this mac
 let client;
 /** Client arriving over the network, like a phone. */
 let phoneClient;
+let baseUrl;
+let phoneUrl;
 
 /** Compares by size first: a deepEqual failure on a multi-MB buffer spends minutes rendering the diff. */
 function assertSameFrame(received, expected) {
@@ -26,8 +28,10 @@ function assertSameFrame(received, expected) {
 
 test.before(async () => {
   const { port } = await startListening(0, "0.0.0.0");
-  client = createPollingClient(`http://127.0.0.1:${port}`);
-  phoneClient = LAN_ADDRESS && createPollingClient(`http://${LAN_ADDRESS}:${port}`);
+  baseUrl = `http://127.0.0.1:${port}`;
+  phoneUrl = `http://${LAN_ADDRESS}:${port}`;
+  client = createPollingClient(baseUrl);
+  phoneClient = LAN_ADDRESS && createPollingClient(phoneUrl);
 });
 
 test.after(async () => {
@@ -164,4 +168,83 @@ test("when a socket other than the sharer disconnects the frame is kept", async 
   await client.close(viewer.sid);
 
   assertSameFrame(binaryAttachment((await client.connect()).packets), frame);
+});
+
+/** POSTs one frame the way the Mac app's "Share to phone" does. */
+function postFrame(bytes, { url = baseUrl, type = "image/jpeg" } = {}) {
+  return fetch(`${url}/api/frame`, { method: "POST", headers: { "content-type": type }, body: bytes });
+}
+
+test("a frame from the Mac app reaches an already connected viewer", async () => {
+  const viewer = await client.connect();
+  const frame = Buffer.from([0xff, 0xd8, 20]);
+
+  await postFrame(frame);
+
+  assertSameFrame(binaryAttachment(await client.poll(viewer.sid)), frame);
+});
+
+test("a viewer that connects after the Mac app sent a frame receives it at once", async () => {
+  const frame = Buffer.from([0xff, 0xd8, 21]);
+  await postFrame(frame);
+
+  assertSameFrame(binaryAttachment((await client.connect()).packets), frame);
+});
+
+test("the Mac app's frame is accepted with 204", async () => {
+  assert.equal((await postFrame(Buffer.from([0xff, 0xd8, 22]))).status, 204);
+});
+
+test("an empty frame from the Mac app is rejected and the last frame is kept", async () => {
+  const frame = Buffer.from([0xff, 0xd8, 23]);
+  await postFrame(frame);
+
+  const response = await postFrame(new Uint8Array(0));
+
+  assert.equal(response.status, 400);
+  assertSameFrame(binaryAttachment((await client.connect()).packets), frame);
+});
+
+test("a frame that is not a JPEG is rejected", async () => {
+  assert.equal((await postFrame(Buffer.from([137, 80, 78, 71]), { type: "image/png" })).status, 400);
+});
+
+test("an oversized frame from the Mac app is rejected with JSON 413", async () => {
+  const response = await postFrame(Buffer.alloc(MAX_FRAME_BYTES + 1));
+  assert.deepEqual([response.status, /exceeds/.test((await response.json()).error)], [413, true]);
+});
+
+test("stop from the Mac app clears the picture on connected viewers", async () => {
+  await postFrame(Buffer.from([0xff, 0xd8, 24]));
+  const viewer = await client.connect();
+
+  await fetch(`${baseUrl}/api/frame/stop`, { method: "POST" });
+
+  assert.deepEqual(eventNames(await client.poll(viewer.sid)), ["screen:stop"]);
+});
+
+test("a viewer that connects after the Mac app stopped receives no frame", async () => {
+  await postFrame(Buffer.from([0xff, 0xd8, 25]));
+  await fetch(`${baseUrl}/api/frame/stop`, { method: "POST" });
+
+  assert.equal(binaryAttachment((await client.connect()).packets), null);
+});
+
+test("a browser sharer disconnecting does not clear the Mac app's frame", async () => {
+  const browser = await client.connect();
+  await client.emitBinary(browser.sid, "screen:frame", Buffer.from([0xff, 0xd8, 26]));
+  const frame = Buffer.from([0xff, 0xd8, 27]);
+  await postFrame(frame);
+
+  await client.close(browser.sid);
+
+  assertSameFrame(binaryAttachment((await client.connect()).packets), frame);
+});
+
+test("another device cannot send frames", NEEDS_LAN, async () => {
+  assert.equal((await postFrame(Buffer.from([0xff, 0xd8, 28]), { url: phoneUrl })).status, 403);
+});
+
+test("another device cannot stop sharing", NEEDS_LAN, async () => {
+  assert.equal((await fetch(`${phoneUrl}/api/frame/stop`, { method: "POST" })).status, 403);
 });

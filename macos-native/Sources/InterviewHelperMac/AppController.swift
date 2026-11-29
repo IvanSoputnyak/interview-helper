@@ -36,6 +36,21 @@ private enum TraySymbol {
     }
 }
 
+/// Dot shown next to the IH icon while "Share to phone" is on: red while live, orange when something is wrong.
+private enum ShareDot {
+    static let symbol = "●"
+    static let fontSize: CGFloat = 9
+
+    static func title(for status: PhoneShare.Status) -> NSAttributedString {
+        guard status != .off else { return NSAttributedString(string: "") }
+        let color: NSColor = status.isProblem ? .systemOrange : .systemRed
+        return NSAttributedString(string: symbol, attributes: [
+            .foregroundColor: color,
+            .font: NSFont.systemFont(ofSize: fontSize),
+        ])
+    }
+}
+
 private enum HotKey {
     /// "IHKY" — identifies our hotkey in the Carbon event callback.
     static let signature = OSType(0x49484B59)
@@ -54,6 +69,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuItemValidation
     private static let terminalLaunchHint = "Interview Helper is running: look for \"IH\" in the menu bar (top right). Press ⌥⇧S to capture.\n"
 
     private var statusItem: NSStatusItem?
+    private var shareStatusTextItem: NSMenuItem?
+    private lazy var phoneSharing = PhoneSharing { [weak self] status in self?.showShareStatus(status) }
     private var captureItem: NSMenuItem?
     private var statusTextItem: NSMenuItem?
     private var hotKeyRef: EventHotKeyRef?
@@ -70,14 +87,23 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuItemValidation
         FileHandle.standardError.write(Data(Self.terminalLaunchHint.utf8))
         setupMenuBar()
         updateStatus("Idle")
+        // The server may have restarted with an older choice; the phone should use what Settings shows.
+        AIRouter.sendSettingsToServer(ModelSettings.load())
         registerGlobalHotKey()
         Task { @MainActor in
             try? await Task.sleep(nanoseconds: Timing.launchHintDelay)
             showMenuBarHintIfNeeded()
-            if KeychainStore.loadAPIKey() == nil {
-                onOpenSettings()
-            }
         }
+    }
+
+    /// While sharing, quitting first clears the phone's picture (after the last frame), so it never shows a stale screen.
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard let stopping = phoneSharing.stop() else { return .terminateNow }
+        Task { @MainActor in
+            await stopping.value
+            sender.reply(toApplicationShouldTerminate: true)
+        }
+        return .terminateLater
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -89,10 +115,6 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuItemValidation
 
     @objc private func onCaptureAnalyze() {
         if isCapturing { return }
-        guard let apiKey = APIKeyGate.require() else {
-            onOpenSettings()
-            return
-        }
         guard ScreenCapture.hasPermission() else {
             updateStatus("Screen permission required")
             showPermissionAlert()
@@ -117,12 +139,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuItemValidation
 
             updateStatus("Analyzing...")
             do {
-                let analysis = try await OpenAIAnalyzer.analyze(
+                let analysis = try await AIRouter.analyze(
                     screenshotPng: pngData,
                     prompt: prompt,
-                    apiKey: apiKey,
-                    model: settings.model,
-                    reasoningEffort: settings.reasoningEffort,
+                    settings: settings,
                     onRetry: { event in self.updateStatus(event.displayText) }
                 )
                 QAStore.append(QARecord.from(analysis))
@@ -133,6 +153,18 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuItemValidation
                 NSAlert.show(title: "Analyze failed", message: error.localizedDescription)
             }
         }
+    }
+
+    @objc private func onToggleShareToPhone() {
+        if phoneSharing.isOn {
+            phoneSharing.stop()
+            return
+        }
+        guard ScreenCapture.hasPermission() else {
+            showPermissionAlert()
+            return
+        }
+        phoneSharing.start()
     }
 
     @objc private func onShowResults() {
@@ -184,6 +216,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuItemValidation
         switch menuItem.action {
         case #selector(onCaptureAnalyze):
             return !isCapturing
+        case #selector(onToggleShareToPhone):
+            menuItem.state = phoneSharing.isOn ? .on : .off
+            return true
         case #selector(togglePromptUnlock):
             menuItem.state = isPromptUnlocked ? .on : .off
             return true
@@ -203,6 +238,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuItemValidation
 
         let menu = NSMenu()
         menu.addAction("Interview Helper")
+        menu.addAction("Share to phone", #selector(onToggleShareToPhone), target: self)
+        shareStatusTextItem = menu.addAction(PhoneShare.Status.off.statusText)
+        menu.addItem(.separator())
         captureItem = menu.addAction("Capture & Analyze (⌥⇧S)", #selector(onCaptureAnalyze), target: self)
         menu.addAction("Show results", #selector(onShowResults), target: self, key: "r")
         menu.addAction("Show history", #selector(onShowHistory), target: self)
@@ -216,6 +254,14 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuItemValidation
         menu.addItem(.separator())
         menu.addAction("Quit", #selector(onQuit), target: self, key: "q")
         item.menu = menu
+    }
+
+    /// The menu's phone line and a dot next to the IH icon show whether the phone sees this screen.
+    private func showShareStatus(_ status: PhoneShare.Status) {
+        shareStatusTextItem?.title = status.statusText
+        guard let button = statusItem?.button else { return }
+        button.attributedTitle = ShareDot.title(for: status)
+        button.imagePosition = status == .off ? .imageOnly : .imageLeading
     }
 
     private func registerGlobalHotKey() {

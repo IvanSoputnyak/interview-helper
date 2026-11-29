@@ -40,16 +40,6 @@ public enum OpenAIAnalyzer {
         }
     }
 
-    /// Stored model setting, falling back to the default when unset, blank, or a retired default
-    /// (older Settings saved the prefilled default verbatim, which would pin users to it forever).
-    public static func resolvedModel(_ stored: String?) -> String {
-        let trimmed = stored?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        if trimmed.isEmpty || AnalysisContract.retiredDefaultModels.contains(trimmed) {
-            return defaultModel
-        }
-        return trimmed
-    }
-
     public static func analyze(
         screenshotPng: Data,
         prompt: String,

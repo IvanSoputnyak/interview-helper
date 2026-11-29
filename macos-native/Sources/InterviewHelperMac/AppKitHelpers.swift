@@ -39,14 +39,3 @@ extension NSMenu {
     }
 }
 
-enum APIKeyGate {
-    /// The saved key, or `nil` after telling the user to add one in Settings.
-    @MainActor
-    static func require() -> String? {
-        if let key = KeychainStore.loadAPIKey() {
-            return key
-        }
-        NSAlert.show(title: "API key required", message: OpenAIAnalyzer.AnalyzerError.missingAPIKey.errorDescription ?? "")
-        return nil
-    }
-}

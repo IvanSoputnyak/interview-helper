@@ -24,6 +24,19 @@ enum ScreenCapture {
 
     /// PNG of the display under the cursor, excluding Interview Helper's own windows, downscaled to `CaptureSizing`.
     static func captureDisplayUnderCursor() async throws -> Data {
+        try encode(try await captureImageUnderCursor(), as: .png, properties: [:])
+    }
+
+    /// The same capture as a JPEG, much smaller than a PNG, for "Share to phone" (one frame a second).
+    static func captureJPEGUnderCursor() async throws -> Data {
+        try encode(
+            try await captureImageUnderCursor(),
+            as: .jpeg,
+            properties: [.compressionFactor: PhoneShare.jpegQuality]
+        )
+    }
+
+    private static func captureImageUnderCursor() async throws -> CGImage {
         let mousePoint = NSEvent.mouseLocation
         guard let screen = NSScreen.screens.first(where: { $0.frame.contains(mousePoint) }) ?? NSScreen.main,
               let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber
@@ -50,10 +63,17 @@ enum ScreenCapture {
         config.height = size.height
         config.showsCursor = false
 
-        let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
-        guard let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) else {
+        return try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+    }
+
+    private static func encode(
+        _ image: CGImage,
+        as fileType: NSBitmapImageRep.FileType,
+        properties: [NSBitmapImageRep.PropertyKey: Any]
+    ) throws -> Data {
+        guard let data = NSBitmapImageRep(cgImage: image).representation(using: fileType, properties: properties) else {
             throw CaptureError.encodingFailed
         }
-        return png
+        return data
     }
 }

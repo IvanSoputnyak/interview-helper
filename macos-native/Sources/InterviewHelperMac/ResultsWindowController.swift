@@ -81,14 +81,8 @@ final class ResultsWindowController: NSWindowController, NSWindowDelegate {
             return
         }
         guard let current = state.analysis else { return }
-        perform(.explain) { [weak self] settings, apiKey, onRetry in
-            let text = try await OpenAIAnalyzer.explain(
-                current: current,
-                apiKey: apiKey,
-                model: settings.model,
-                reasoningEffort: settings.reasoningEffort,
-                onRetry: onRetry
-            )
+        perform(.explain) { [weak self] settings, onRetry in
+            let text = try await AIRouter.explain(current: current, settings: settings, onRetry: onRetry)
             guard let self, self.state.receiveExplanation(text, for: current), !self.state.isShowingHistory else { return }
             self.render(scrollTo: .explanation)
         }
@@ -96,14 +90,8 @@ final class ResultsWindowController: NSWindowController, NSWindowDelegate {
 
     @objc private func improve() {
         guard let current = state.analysis else { return }
-        perform(.improve) { [weak self] settings, apiKey, onRetry in
-            let improved = try await OpenAIAnalyzer.improve(
-                current: current,
-                apiKey: apiKey,
-                model: settings.model,
-                reasoningEffort: settings.reasoningEffort,
-                onRetry: onRetry
-            )
+        perform(.improve) { [weak self] settings, onRetry in
+            let improved = try await AIRouter.improve(current: current, settings: settings, onRetry: onRetry)
             QAStore.upsert(QARecord.from(improved))
             // A newer capture may have arrived meanwhile; history is updated either way, the view only if still current.
             guard let self, self.state.isCurrent(current) else { return }
@@ -114,10 +102,9 @@ final class ResultsWindowController: NSWindowController, NSWindowDelegate {
     /// Runs one model request with the busy/retry UI and a failure alert; ignores clicks while another is running.
     private func perform(
         _ action: ResultsViewState.PendingAction,
-        request: @escaping @MainActor (ModelSettings, String, @escaping RetryObserver) async throws -> Void
+        request: @escaping @MainActor (ModelSettings, @escaping RetryObserver) async throws -> Void
     ) {
         guard state.canStartRequest else { return }
-        guard let apiKey = APIKeyGate.require() else { return }
         let settings = ModelSettings.load()
         state.begin(action)
         updateButtons()
@@ -127,7 +114,7 @@ final class ResultsWindowController: NSWindowController, NSWindowDelegate {
                 updateButtons()
             }
             do {
-                try await request(settings, apiKey) { event in
+                try await request(settings) { event in
                     self.state.noteRetry(event)
                     self.updateButtons()
                 }
