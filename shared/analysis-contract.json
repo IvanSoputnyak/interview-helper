@@ -1,6 +1,5 @@
 {
   "defaultModel": "gpt-6-luna",
-  "retiredDefaultModels": ["gpt-4.1-mini"],
   "modelChoices": [
     { "model": "gpt-6-luna", "label": "gpt-6-luna: fastest" },
     { "model": "gpt-6.1-terra", "label": "gpt-6.1-terra: balanced" },

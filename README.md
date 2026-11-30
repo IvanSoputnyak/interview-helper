@@ -1,20 +1,19 @@
 # Interview Helper (Native macOS)
 
-Mac App Store–ready menu bar app: capture a coding question, analyze it with OpenAI, view results on this Mac. With the Node backend running (`make start`), the app needs no key of its own (the server uses the key in `.env`) and turns a phone or tablet into a **portable screen**: watch the Mac's screen live and have the AI solve and explain it from another room (see [Portable screen: how to use it](#portable-screen-how-to-use-it)).
+Menu bar app: capture a coding question, analyze it with OpenAI, view results on this Mac. With the Node backend running (`make start`), the app needs no key of its own (the server uses the key in `.env`) and turns a phone or tablet into a **portable screen**: watch the Mac's screen live and have the AI solve and explain it from another room (see [Portable screen: how to use it](#portable-screen-how-to-use-it)).
 
 ## Features
 
 - Native macOS tray app (Swift/AppKit), no Electron. Requires macOS 14+ (ScreenCaptureKit).
 - Global hotkey: `Option + Shift + S` (captures the display under the cursor, leaving out Interview Helper's own windows; downscaled to 2048px). If another app already owns the shortcut, the menu item says "hotkey unavailable" and still works.
 - **AI uses the default key in `.env` through the local server** (`make start`, nothing to type); a capture made on the Mac also shows on the phone. To use a different key on the Mac, check **Use my own OpenAI key** in Settings: the app then calls OpenAI directly with it (the phone keeps the default key, and Mac captures stop showing on the phone). Unchecking deletes no key.
-- **Share to phone**: in the IH menu; while on, the app sends the screen under the mouse to the server whenever it changes (checked 4 times a second; a still screen is re-sent every 2 s), and the IH icon turns solid to show it is live (solid with **!**: something is wrong; the menu's **Phone** line says what). Turning it off or quitting clears the picture on the phone.
+- **Share to phone**: in the IH menu; while on, the app sends the screen under the mouse to the server whenever it changes (checked about 7 times a second; a still screen is re-sent every 2 s), and the IH icon turns solid to show it is live (solid with **!**: something is wrong; the menu's **Phone** line says what). Turning it off or quitting clears the picture on the phone.
 - Your own API key (optional) stored in Keychain; minimal Q&A history on disk (question, answer code, id, timestamp), viewable via menu **Show history** or the **History** button.
 - **Auto-reconnect**: network drops and OpenAI 408/429/5xx are retried up to 3× (1s/2s/4s backoff); timeouts (client or 504) are retried only once, since a slow reasoning answer already waited the full 180s; when offline, waits up to 30s for the network first. Progress shows in the menu status and on the Improve / Explain buttons. Bad keys, other 4xx, and `insufficient_quota` fail immediately.
 - **Results window**: **Explain simply** adds a beginner walkthrough under the solution (idea with an everyday comparison, a small example in short steps, the answer, one thing to watch out for; cached per answer, toggle Hide/Show); **Hide solution** collapses the answer to just the question (stays hidden for new captures until shown again); **Improve** reviews and fixes the solution.
 - **Settings**: OpenAI API key (optional, see above); **Model** picked from a list (`gpt-6-luna` fastest and default, `gpt-6.1-terra` balanced, `gpt-6.2-sol` most careful); **Reasoning effort** Low (default, fastest) / Medium / High. Model and effort apply to analyze, improve and explain, on the Mac and on the phone (the server saves the choice in `data/settings.json`, so restarts keep it); **History size** (Q&A rows kept and shown in History, 1–500, default 25; blank or invalid means 25; lowering it hides older rows at once and removes them from disk on the next capture).
 - **Analysis prompt**: built-in default; optional custom prompt via menu.
 - **Prompts + output schema live in one file**, [`shared/analysis-contract.json`](shared/analysis-contract.json), shared by the app and the Node server. After editing it run `make contract` (regenerates `AnalysisContract.generated.swift`); `make test` fails while the Swift copy is stale.
-- **Mac App Store**: see [APP_STORE.md](APP_STORE.md).
 
 ### Optional backend: portable screen (not required for the Mac app)
 
@@ -39,7 +38,7 @@ make env && make install
 make start
 ```
 
-Other useful targets: `make all` (env + install + Swift build), `make test`, `make start`, `make dev`, `make package-mac`, `make clean`.  
+Other useful targets: `make all` (env + install + Swift build), `make test`, `make start`, `make dev`, `make clean`.  
 Run `make` or `make help` for the full list.
 
 ## Setup (manual)
@@ -58,7 +57,7 @@ Interview Helper is a **menu bar app** (like Wi‑Fi or Spotlight): it does **no
 See the Mac's screen live on a phone or tablet anywhere on the same Wi‑Fi, and have the AI read and explain it with one tap.
 
 ```
-Mac (IH → Share to phone) ──about 1 frame/sec──▶ server on the Mac ──▶ phone/tablet viewer
+Mac (IH → Share to phone) ──on every change──▶ server on the Mac ──▶ phone/tablet viewer
                                               │
                          tap "Capture & analyze" → latest frame → OpenAI → answer on the phone
 ```
@@ -80,17 +79,16 @@ Mac (IH → Share to phone) ──about 1 frame/sec──▶ server on the Mac �
    It prints the phone address:
    ```
    Phone:  h.local   (if that does not open: http://192.168.0.185)
-   Mac:    IH menu (top right) → Share to phone   (backup: http://localhost/broadcast)
+   Mac:    IH menu (top right) → Share to phone
    ```
    The first time, macOS may ask whether `node` may accept incoming connections: choose **Allow**, or the phone can't connect.
 2. **Share the Mac's screen**: open the Interview Helper app (`make mac-app-debug` the first time; it lives in the menu bar as **IH**), click **IH → Share to phone**. The IH icon turns solid. It shares the screen your mouse is on; click it again to stop.
-   - Backup without the app: open `http://localhost/broadcast` in Chrome or Safari on the Mac and press **Start sharing**. Keep that tab in its own window and don't minimize it: browsers slow down hidden tabs and the phone's picture would freeze.
 3. **Open the viewer on the phone/tablet**: in Safari or Chrome, type `h.local`. It is the same address every time, with nothing to copy. If the browser searches for it instead, type `h.local/`.
    - Tip: on iPhone/iPad tap **Share → Add to Home Screen** so it opens like an app next time.
 
 ### On the phone/tablet
 
-- **Live screen**: the page opens on the Mac's screen, updated within about a third of a second of a change. The line under it says `Live · <time>` with the time of the last frame; if that time stops changing, the share has paused (see troubleshooting). Pinch to zoom in on small text.
+- **Live screen**: the page opens on the Mac's screen, updated within about a quarter of a second of a change. The line under it says `Live · <time>` with the time of the last frame; if that time stops changing, the share has paused (see troubleshooting). Pinch to zoom in on small text.
 - **Capture & analyze**: sends the newest frame to the AI, which works out what the screen asks for and does that: solve a coding challenge, review code, fix a bug or error message, explain or refactor code, write tests or a query, or answer a design or multiple-choice question. The answer appears below while the AI is still writing it: first a short summary (the answer or verdict), then the code (numbered and colored like in an editor; swipe sideways on long lines); time/memory (when speed matters) follow once it is done, all in plain words. The approach is folded away and named for the task, for example **Steps** for a challenge or **Issues** for a code review; tap it to open it. For a step-by-step walkthrough, tap **Explain**.
 - **Explain**: a short beginner walkthrough of the current answer in a box like the code block: **Idea**, **Example**, numbered steps, **Answer** and **Watch out**. It appears under **Explained simply**.
 - **Improve**: asks the AI to re-check the answer for bugs, missed edge cases and speed, and replaces it with the improved version.
@@ -104,7 +102,7 @@ You don't need to reload anything; both pages recover on their own.
 
 - **Wi‑Fi drops or the server restarts**: the phone shows **Connection lost · reconnecting…** in red and keeps trying every few seconds; on the Mac the IH icon shows **!** and the menu's **Phone** line says it can't reach the server. Both recover on their own once the server is back: the phone gets the latest answer and screen again, and the Mac keeps sharing (no need to turn Share to phone on again).
 - **Phone was locked or you switched apps**: when you come back after 5 seconds or more, the viewer reconnects at once, so the picture is current within a second or two.
-- **Frozen picture**: if no new frame arrives for 5 seconds, the line under the screen says **No new frame for …s** and why (reconnecting, or sharing on the Mac paused), so a frozen picture is never mistaken for live.
+- **Frozen picture**: if no new frame arrives for 5 seconds, the line under the screen says **No new frame for …s** and why (reconnecting, or a problem on the Mac), so a frozen picture is never mistaken for live.
 - **A button fails mid-request** (Capture & analyze, Improve, Explain): it's retried automatically up to 3 times (after 1, 2 and 4 seconds) and shows **Reconnecting (1/3)…**. If the phone is offline, it first shows **Waiting for connection…** and waits up to 30 seconds for the connection to return, then continues. Problems that retrying can't fix (such as a missing API key) are shown at once.
 - **OpenAI is busy or rate-limited**: the server retries OpenAI twice by itself before reporting an error.
 - **Not recovered automatically**: if you turn Share to phone off (or quit the app), turn it on again from the IH menu.
@@ -115,7 +113,7 @@ You don't need to reload anything; both pages recover on their own.
 
 - The live picture only travels over your Wi‑Fi, from the Mac to the server (also on the Mac) to your phone.
 - Only the single frame you analyze goes to OpenAI.
-- When you press **Stop sharing** or close the share tab, the server forgets the last frame and the phone clears the picture, so an old screen is never shown or analyzed later.
+- When you turn **Share to phone** off or quit the app, the server forgets the last frame and the phone clears the picture, so an old screen is never shown or analyzed later.
 - There is no password: anyone on the same Wi‑Fi who opens `h.local` can watch the shared screen and tap the buttons (which spends your OpenAI credit). Use it on your home Wi‑Fi, not on café or office networks.
 - Only the Mac running the server can share a screen or replace it; phones can only watch and ask.
 
@@ -126,21 +124,18 @@ You don't need to reload anything; both pages recover on their own.
 | Phone says the page can't be opened | Phone and Mac must be on the same Wi‑Fi (not guest Wi‑Fi). Check the server is still running. In **System Settings → Network → Firewall**, allow `node`. If `h.local` doesn't work (some Android phones), use the IP address `make start` prints next to it, for example `http://192.168.0.185`. |
 | "Waiting for a shared screen…" on the phone | On the Mac, click **IH → Share to phone** (open the app with `make mac-app-debug` if IH isn't in the menu bar). |
 | IH icon shows **!** | Open the IH menu: the **Phone** line says what's wrong (server not running: run `make start`; capture failed: allow Interview Helper in **System Settings → Privacy & Security → Screen Recording**). It keeps retrying by itself. |
-| The share page says screen sharing isn't available | You opened `h.local/broadcast` on the Mac. Use `http://localhost/broadcast`. |
 | "Failed to start server" with `EADDRINUSE` | Something else already uses port 80 (or the server is already running in another Terminal). Stop it, or set `PORT=3000` in `.env`; the phone address then becomes `h.local:3000`. |
-| "No new frame for …s (sharing on the Mac is paused)" | The share tab was hidden or minimized. Bring its window back on screen; frames resume within a second. |
+| "No new frame for …s (check the IH menu on the Mac)" | The app stopped sending: the IH icon shows **!** and the menu's **Phone** line says why (usually Screen Recording permission). |
 | "Sharing stopped on the Mac" | Share to phone was turned off or the app quit. Turn it on again from the IH menu. |
 | "No new frame for …s (reconnecting)" or "Connection lost" that never clears | The server isn't running or the Wi‑Fi is down. Check the Terminal running `make start` and the phone's Wi‑Fi; the page reconnects by itself once it can. |
 | "No shared screen yet" when tapping Capture & analyze | Turn on **IH → Share to phone** first. (Right after a server restart the phone retries this for a few seconds while the Mac reconnects.) |
 | "OPENAI_API_KEY is missing." | Add the key to `.env` and restart the server (`Ctrl+C`, then `make start`). |
-| Text in the analysis looks wrong | The AI sees the screen shrunk to at most 2048px on its longest side. Share a single window instead of a huge screen, or make the text bigger on the Mac, then capture again. |
+| Text in the analysis looks wrong | The AI sees the screen shrunk to at most 2048px on its longest side. Make the text bigger on the Mac (zoom in), then capture again. |
 
 ## Environment variables
 
 - `PORT` - server port (`80` default, so the phone opens plain `h.local`)
 - `OPENAI_API_KEY` - OpenAI API key
-- `OPENAI_MODEL`, `OPENAI_REASONING_EFFORT` - used only until a model is picked in the Mac app's Settings (which then wins and is saved in `data/settings.json`); defaults `gpt-6-luna` and `low` (about twice as fast as the model's own default, same correctness in our tests)
-- `ANALYZE_PROMPT` - optional server-side default prompt used when a client omits `prompt`
 
 ## Commands
 
@@ -151,17 +146,3 @@ You don't need to reload anything; both pages recover on their own.
 | `make start` | `npm start` |
 | `make dev` | `npm run dev` |
 | `make test` | `npm test` (Node API + Swift unit tests, all against a fake OpenAI server: the tests never see the key in `.env`, and any request to the real OpenAI API is refused, so running them costs nothing; Swift tests build in `~/Library/Caches/InterviewHelper/swift-test`, because iCloud-synced Desktop/Documents folders tag build output and codesign then rejects the test bundle — override with `SWIFT_TEST_BUILD`) |
-| `make package-mac` | `npm run package:mac` |
-
-## Packaging, signing, notarization
-
-`make package-mac` (or `npm run package:mac`) builds a release Swift binary and creates:
-
-- `dist/InterviewHelperMac.app`
-
-Then sign + notarize (example):
-
-1. `codesign --force --options runtime --entitlements macos-native/InterviewHelperMac.entitlements --sign "Developer ID Application: <TEAM>" dist/InterviewHelperMac.app`
-2. `ditto -c -k --keepParent dist/InterviewHelperMac.app dist/InterviewHelperMac.zip`
-3. `xcrun notarytool submit dist/InterviewHelperMac.zip --keychain-profile "<PROFILE>" --wait`
-4. `xcrun stapler staple dist/InterviewHelperMac.app`

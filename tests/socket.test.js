@@ -13,7 +13,7 @@ const MAX_FRAME_BYTES = 3 * 1024 * 1024;
 /** This machine's Wi-Fi/Ethernet address: connecting through it looks like another device on the network. */
 const [LAN_ADDRESS] = lanAddresses();
 const NEEDS_LAN = { skip: !LAN_ADDRESS && "no Wi-Fi/Ethernet address on this machine" };
-/** Client on this Mac (loopback), like the share page. */
+/** Client on this Mac (loopback). */
 let client;
 /** Client arriving over the network, like a phone. */
 let phoneClient;
@@ -49,20 +49,23 @@ test("a new socket immediately receives the latest analysis and screen:stop", as
   assert.deepEqual(eventNames(packets), ["analysis:update", "screen:stop"]);
 });
 
+/** POSTs one frame the way the Mac app's "Share to phone" does. */
+function postFrame(bytes, { url = baseUrl, type = "image/jpeg" } = {}) {
+  return fetch(`${url}/api/frame`, { method: "POST", headers: { "content-type": type }, body: bytes });
+}
+
 test("a phone on the network receives the shared frame", NEEDS_LAN, async () => {
-  const broadcaster = await client.connect();
   const frame = Buffer.from([0xff, 0xd8, 11]);
-  await client.emitBinary(broadcaster.sid, "screen:frame", frame);
+  await postFrame(frame);
 
   const { packets } = await phoneClient.connect();
 
   assertSameFrame(binaryAttachment(packets), frame);
 });
 
-test("a frame sent from another device is ignored", NEEDS_LAN, async () => {
-  const broadcaster = await client.connect();
+test("a frame a phone sends over its connection is ignored", NEEDS_LAN, async () => {
   const frame = Buffer.from([0xff, 0xd8, 12]);
-  await client.emitBinary(broadcaster.sid, "screen:frame", frame);
+  await postFrame(frame);
   const phone = await phoneClient.connect();
 
   await phoneClient.emitBinary(phone.sid, "screen:frame", Buffer.from([0xff, 0xd8, 13]));
@@ -70,10 +73,9 @@ test("a frame sent from another device is ignored", NEEDS_LAN, async () => {
   assertSameFrame(binaryAttachment((await client.connect()).packets), frame);
 });
 
-test("screen:stop from another device does not stop sharing", NEEDS_LAN, async () => {
-  const broadcaster = await client.connect();
+test("screen:stop from a phone does not stop sharing", NEEDS_LAN, async () => {
   const frame = Buffer.from([0xff, 0xd8, 14]);
-  await client.emitBinary(broadcaster.sid, "screen:frame", frame);
+  await postFrame(frame);
   const phone = await phoneClient.connect();
 
   await phoneClient.emit(phone.sid, "screen:stop");
@@ -81,99 +83,23 @@ test("screen:stop from another device does not stop sharing", NEEDS_LAN, async (
   assertSameFrame(binaryAttachment((await client.connect()).packets), frame);
 });
 
-test("a frame shared by one socket is relayed to an already connected viewer", async () => {
-  const viewer = await client.connectViewer();
-  const broadcaster = await client.connect();
-  const frame = Buffer.from([0xff, 0xd8, 1, 2, 3]);
-
-  await client.emitBinary(broadcaster.sid, "screen:frame", frame);
-
-  assert.deepEqual(binaryAttachment(await client.poll(viewer.sid)), frame);
-});
-
-test("a viewer that connects after a frame was shared receives that frame at once", async () => {
-  const broadcaster = await client.connect();
-  const frame = Buffer.from([0xff, 0xd8, 9, 9]);
-  await client.emitBinary(broadcaster.sid, "screen:frame", frame);
-
-  const { packets } = await client.connect();
-
-  assert.deepEqual(binaryAttachment(packets), frame);
-});
-
-test("a non-binary frame payload is ignored and the last valid frame is kept", async () => {
-  const broadcaster = await client.connect();
-  const frame = Buffer.from([0xff, 0xd8, 7]);
-  await client.emitBinary(broadcaster.sid, "screen:frame", frame);
-
-  await client.emit(broadcaster.sid, "screen:frame", "not an image");
-
-  assertSameFrame(binaryAttachment((await client.connect()).packets), frame);
-});
-
-test("an oversized frame is ignored and the last valid frame is kept", async () => {
-  const broadcaster = await client.connect();
-  const frame = Buffer.from([0xff, 0xd8, 5]);
-  await client.emitBinary(broadcaster.sid, "screen:frame", frame);
-
-  await client.emitBinary(broadcaster.sid, "screen:frame", Buffer.alloc(MAX_FRAME_BYTES + 1));
-
-  assertSameFrame(binaryAttachment((await client.connect()).packets), frame);
-});
-
 test("a viewer that reconnects is resent the analysis and latest frame", async () => {
-  const broadcaster = await client.connect();
-  await client.emitBinary(broadcaster.sid, "screen:frame", Buffer.from([0xff, 0xd8, 3]));
+  await postFrame(Buffer.from([0xff, 0xd8, 3]));
 
   const { packets } = await client.connect();
 
   assert.deepEqual(eventNames(packets), ["analysis:update", "screen:frame"]);
 });
 
-test("screen:stop from the sharer is relayed to an already connected viewer", async () => {
-  const broadcaster = await client.connect();
-  await client.emitBinary(broadcaster.sid, "screen:frame", Buffer.from([0xff, 0xd8, 4]));
-  const viewer = await client.connect();
-
-  await client.emit(broadcaster.sid, "screen:stop");
-
-  assert.deepEqual(eventNames(await client.poll(viewer.sid)), ["screen:stop"]);
-});
-
-test("a viewer that connects after screen:stop receives no frame", async () => {
-  const broadcaster = await client.connect();
-  await client.emitBinary(broadcaster.sid, "screen:frame", Buffer.from([0xff, 0xd8, 6]));
-  await client.emit(broadcaster.sid, "screen:stop");
-
-  const { packets } = await client.connect();
-
-  assert.equal(binaryAttachment(packets), null);
-});
-
-test("when the sharing socket disconnects its frame is dropped", async () => {
-  const broadcaster = await client.connect();
-  await client.emitBinary(broadcaster.sid, "screen:frame", Buffer.from([0xff, 0xd8, 8]));
-
-  await client.close(broadcaster.sid);
-
-  assert.deepEqual(eventNames((await client.connect()).packets), ["analysis:update", "screen:stop"]);
-});
-
-test("when a socket other than the sharer disconnects the frame is kept", async () => {
-  const broadcaster = await client.connect();
+test("a viewer disconnecting does not clear the shared frame", async () => {
   const frame = Buffer.from([0xff, 0xd8, 10]);
-  await client.emitBinary(broadcaster.sid, "screen:frame", frame);
+  await postFrame(frame);
   const viewer = await client.connect();
 
   await client.close(viewer.sid);
 
   assertSameFrame(binaryAttachment((await client.connect()).packets), frame);
 });
-
-/** POSTs one frame the way the Mac app's "Share to phone" does. */
-function postFrame(bytes, { url = baseUrl, type = "image/jpeg" } = {}) {
-  return fetch(`${url}/api/frame`, { method: "POST", headers: { "content-type": type }, body: bytes });
-}
 
 test("a frame from the Mac app reaches an already connected viewer", async () => {
   const viewer = await client.connectViewer();
@@ -256,17 +182,6 @@ test("a viewer that connects after the Mac app stopped receives no frame", async
   await fetch(`${baseUrl}/api/frame/stop`, { method: "POST" });
 
   assert.equal(binaryAttachment((await client.connect()).packets), null);
-});
-
-test("a browser sharer disconnecting does not clear the Mac app's frame", async () => {
-  const browser = await client.connect();
-  await client.emitBinary(browser.sid, "screen:frame", Buffer.from([0xff, 0xd8, 26]));
-  const frame = Buffer.from([0xff, 0xd8, 27]);
-  await postFrame(frame);
-
-  await client.close(browser.sid);
-
-  assertSameFrame(binaryAttachment((await client.connect()).packets), frame);
 });
 
 test("another device cannot send frames", NEEDS_LAN, async () => {

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build InterviewHelperMac as a sandboxed .app for Mac App Store / TestFlight.
+# Build InterviewHelperMac as a sandboxed .app in dist/ and sign it.
 # Usage: assemble-mac-app.sh <debug|release>
 set -euo pipefail
 
@@ -37,7 +37,6 @@ rm -rf "$APP_DIR"
 mkdir -p "$MACOS_DIR" "$RESOURCES_DIR"
 cp "$BIN" "$MACOS_DIR/$APP_NAME"
 bash "$ROOT_DIR/scripts/build-mac-icon.sh" "$RESOURCES_DIR/AppIcon.icns"
-cp "$SWIFT_DIR/PrivacyInfo.xcprivacy" "$RESOURCES_DIR/PrivacyInfo.xcprivacy"
 
 export ASSEMBLE_INFO_PLIST="$APP_DIR/Contents/Info.plist"
 python3 <<'PY'
@@ -61,7 +60,6 @@ data = {
         "Interview Helper captures the display under your cursor to analyze coding interview questions. "
         "Screenshots are sent to OpenAI using your API key."
     ),
-    "ITSAppUsesNonExemptEncryption": False,
 }
 out.write_bytes(plistlib.dumps(data, fmt=plistlib.FMT_XML))
 PY
@@ -83,4 +81,3 @@ if [[ -x "$(command -v codesign)" ]]; then
 fi
 
 echo "Done: $APP_DIR"
-echo "Mac App Store: archive in Xcode or use productbuild after Distribution signing."

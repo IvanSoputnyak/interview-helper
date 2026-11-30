@@ -7,7 +7,7 @@ const { createServer } = require("http");
 const { Server } = require("socket.io");
 const OpenAI = require("openai");
 const {
-  DEFAULT_ANALYZE_PROMPT: CONTRACT_ANALYZE_PROMPT,
+  DEFAULT_ANALYZE_PROMPT,
   EXPLAIN_SYSTEM_PROMPT,
   IMPROVE_SYSTEM_PROMPT,
   SYSTEM_PROMPT,
@@ -15,7 +15,6 @@ const {
   buildExplainPrompt,
   buildImprovePrompt,
   pickAnalysisFields,
-  resolveModel,
   stripCodeFences,
   stripInlineCodeMarks,
   withOriginalQuestionIfMissing,
@@ -40,21 +39,17 @@ const SETTINGS_PATH = process.env.SETTINGS_PATH || path.join(__dirname, "data", 
  * the model default with the same correctness in our screenshot benchmarks.
  */
 const DEFAULT_AI_SETTINGS = {
-  model: resolveModel(process.env.OPENAI_MODEL),
-  reasoningEffort: process.env.OPENAI_REASONING_EFFORT || contract.defaultReasoningEffort,
+  model: contract.defaultModel,
+  reasoningEffort: contract.defaultReasoningEffort,
 };
 const MAX_FILE_SIZE_BYTES = 8 * 1024 * 1024;
-/** One JPEG frame of the screen shared from /broadcast (a 2048px frame is usually well under 1 MB). */
+/** One JPEG frame of the screen shared by the Mac app (a 2048px frame is usually well under 1 MB). */
 const MAX_FRAME_BYTES = 3 * 1024 * 1024;
 /** A viewer that has not confirmed a frame by then (gone, or an old page that never confirms) gets the next one. */
 const FRAME_ACK_TIMEOUT_MS = 5000;
 /** While an answer is being written, phones get the summary and code so far at most this often. */
 const PARTIAL_ANSWER_INTERVAL_MS = 150;
-/** Socket message cap: a frame plus base64 overhead (+33%) when the polling transport is used. */
-const MAX_SOCKET_MESSAGE_BYTES = Math.ceil((MAX_FRAME_BYTES * 4) / 3) + 1024;
 const FRAME_MIME_TYPE = "image/jpeg";
-/** Sender id of frames from the Mac app's "Share to phone" (POST /api/frame), which has no socket to disconnect. */
-const MAC_APP_SENDER_ID = "mac-app";
 const NO_SHARED_SCREEN_MESSAGE =
   "No shared screen yet. On the Mac, click IH → Share to phone.";
 const ANSWER_REPLACED_MESSAGE =
@@ -67,11 +62,10 @@ const ALLOWED_IMAGE_TYPES = new Set([
   "image/webp",
   "image/gif",
 ]);
-const DEFAULT_ANALYZE_PROMPT = process.env.ANALYZE_PROMPT || CONTRACT_ANALYZE_PROMPT;
 
 const app = express();
 const httpServer = createServer(app);
-const io = new Server(httpServer, { maxHttpBufferSize: MAX_SOCKET_MESSAGE_BYTES });
+const io = new Server(httpServer);
 
 const upload = multer({
   storage: multer.memoryStorage(),
@@ -95,8 +89,6 @@ let latestAnalysis = NO_ANALYSIS;
 let aiSettings = loadSettings(SETTINGS_PATH, DEFAULT_AI_SETTINGS);
 /** Latest JPEG frame of the shared screen, or null while nothing is being shared. */
 let latestFrame = null;
-/** Socket that sent `latestFrame`; when it disconnects (share tab closed) the frame is dropped. */
-let frameSenderId = null;
 
 /** Sharing the screen and uploading screenshots are for this Mac only; phones on the Wi-Fi just watch and ask. */
 function requireThisMac(req, res, next) {
@@ -158,12 +150,6 @@ function isValidFrame(frame) {
   return Buffer.isBuffer(frame) && frame.length > 0 && frame.length <= MAX_FRAME_BYTES;
 }
 
-/** Makes `frame` the live picture; `senderId` lets the sharer's disconnect clear it again. */
-function storeFrame(frame, senderId) {
-  latestFrame = frame;
-  frameSenderId = senderId;
-}
-
 /**
  * Sends the live frame to one viewer, one at a time: while a frame is still on its way (not yet acknowledged), newer
  * frames only replace the live one, and the viewer gets the newest once it confirms. A slow phone Wi-Fi therefore
@@ -187,28 +173,16 @@ function sendLiveFrame(socket) {
   });
 }
 
-/** Offers the new live frame to every viewer except the one that shared it. */
-function relayFrame(senderSocketId) {
+/** Offers the new live frame to every viewer. */
+function relayFrame() {
   for (const socket of io.sockets.sockets.values()) {
-    if (socket.id !== senderSocketId) {
-      sendLiveFrame(socket);
-    }
+    sendLiveFrame(socket);
   }
-}
-
-/** A frame from the browser share page: kept and relayed to every other viewer; invalid payloads are dropped. */
-function receiveFrame(socket, frame) {
-  if (!isValidFrame(frame)) {
-    return;
-  }
-  storeFrame(frame, socket.id);
-  relayFrame(socket.id);
 }
 
 /** Sharing ended: forget the frame so nothing analyzes or shows an old screen, and tell the viewers. */
 function clearFrame() {
   latestFrame = null;
-  frameSenderId = null;
   io.emit("screen:stop");
 }
 
@@ -225,8 +199,6 @@ function sendPage(page) {
 
 // The phone opens the bare address (h.local), so the viewer is the home page.
 app.get("/", sendPage("viewer"));
-// Registered before express.static so the share page is never served to another device.
-app.get(["/broadcast", "/broadcast.html"], requireThisMac, sendPage("broadcast"));
 
 app.use(express.static(path.join(__dirname, "public")));
 // Syntax highlighting for the viewer's code block, served locally so the phone needs no internet access.
@@ -240,16 +212,6 @@ io.on("connection", (socket) => {
   } else {
     socket.emit("screen:stop");
   }
-  // Only the share page on this Mac may change the shared screen; phones only receive it.
-  if (isLoopbackAddress(socket.handshake.address)) {
-    socket.on("screen:frame", (frame) => receiveFrame(socket, frame));
-    socket.on("screen:stop", clearFrame);
-  }
-  socket.on("disconnect", () => {
-    if (socket.id === frameSenderId) {
-      clearFrame();
-    }
-  });
 });
 
 app.get("/api/health", (_req, res) => {
@@ -357,7 +319,7 @@ app.post(
   }),
 );
 
-/** Analyzes the latest frame of the screen shared from /broadcast. */
+/** Analyzes the latest frame of the screen shared by the Mac app. */
 app.post(
   "/api/analyze-screen",
   requireOpenAI,
@@ -450,8 +412,8 @@ app.post(
     if (!isValidFrame(req.body)) {
       return res.status(400).json({ error: "Send one JPEG frame with Content-Type: image/jpeg." });
     }
-    storeFrame(req.body, MAC_APP_SENDER_ID);
-    relayFrame(MAC_APP_SENDER_ID);
+    latestFrame = req.body;
+    relayFrame();
     return res.status(204).end();
   },
 );
@@ -508,7 +470,6 @@ function startListening(port = DEFAULT_PORT, host = "0.0.0.0") {
 }
 
 module.exports = {
-  DEFAULT_PORT,
   httpServer,
   io,
   startListening,
@@ -517,8 +478,6 @@ module.exports = {
 
 /** Prints where to open the viewer on the phone and how to share this Mac's screen. */
 function announceStarted(port) {
-  // getDisplayMedia needs a secure context; http://localhost counts as one, the h.local address does not.
-  const sharePageUrl = `http://${hostWithPort("localhost", port)}/broadcast`;
   const [lanAddress] = lanAddresses();
   console.log("Interview Helper is running.");
   if (lanAddress) {
@@ -527,7 +486,7 @@ function announceStarted(port) {
   } else {
     console.log("Phone:  not on Wi-Fi or Ethernet, so phones cannot reach this Mac yet. Connect and restart.");
   }
-  console.log(`Mac:    IH menu (top right) → Share to phone   (backup: ${sharePageUrl})`);
+  console.log("Mac:    IH menu (top right) → Share to phone");
   console.log("If the phone cannot open it, allow Node through the firewall: System Settings → Network → Firewall.");
 }
 

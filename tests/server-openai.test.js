@@ -130,12 +130,10 @@ async function postJSON(route, payload = {}) {
 const analyzeScreen = (payload) => postJSON("/api/analyze-screen", payload);
 const explain = () => postJSON("/api/explain");
 
-/** Shares one frame from a broadcaster socket, as /broadcast does; returns a function that stops sharing. */
+/** Shares one frame the way the Mac app's "Share to phone" does; returns a function that stops sharing. */
 async function shareFrame(frame) {
-  const client = createPollingClient(baseUrl);
-  const { sid } = await client.connect();
-  await client.emitBinary(sid, "screen:frame", frame);
-  return () => client.emit(sid, "screen:stop");
+  await fetch(`${baseUrl}/api/frame`, { method: "POST", headers: { "content-type": "image/jpeg" }, body: frame });
+  return () => fetch(`${baseUrl}/api/frame/stop`, { method: "POST" });
 }
 
 /** Text parts of the user message of a captured model request. */
@@ -158,7 +156,6 @@ test.before(async () => {
   await startFakeOpenAI();
   process.env.OPENAI_BASE_URL = `http://127.0.0.1:${fakeOpenAI.address().port}/v1`;
   process.env.OPENAI_API_KEY = "test-key";
-  process.env.OPENAI_MODEL = "gpt-4.1-mini";
   server = require("../server");
   const { port } = await server.startListening(0, "127.0.0.1");
   baseUrl = `http://127.0.0.1:${port}`;
@@ -192,7 +189,7 @@ test.after(async () => {
   await new Promise((resolve) => fakeOpenAI.close(resolve));
 });
 
-test("analyze sends the contract default model when OPENAI_MODEL is a retired default", async () => {
+test("analyze sends the contract default model until Settings picks one", async () => {
   replyWith(ANALYZE, analysisJSON({ summary: "s", question: "Two sum" }));
   await analyze();
   assert.equal(fakeRequests.at(-1).model, contract.defaultModel);

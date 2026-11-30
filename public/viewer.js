@@ -4,8 +4,10 @@ const codeBlockEl = document.getElementById("codeBlock");
 const codeGutterEl = document.getElementById("codeGutter");
 const codeSnippetEl = document.getElementById("codeSnippet");
 const complexityEl = document.getElementById("complexity");
-/** Collapsed sections, each showing the analysis field named by its data-field attribute. */
-const detailEls = document.querySelectorAll("details[data-field]");
+/** The collapsed "approach" section: the answer's solution field, titled for the kind of task. */
+const approachEl = document.getElementById("approach");
+const approachTitleEl = document.getElementById("approachTitle");
+const approachTextEl = document.getElementById("approachText");
 const liveScreenEl = document.getElementById("liveScreen");
 const liveStatusEl = document.getElementById("liveStatus");
 const analyzeScreenBtn = document.getElementById("analyzeScreenBtn");
@@ -87,12 +89,9 @@ function renderAnalysis(data) {
   const complexity = complexityLine(data);
   complexityEl.textContent = complexity;
   complexityEl.hidden = !complexity;
-  for (const detailEl of detailEls) {
-    const value = data[detailEl.dataset.field] || "";
-    detailEl.hidden = !value;
-    detailEl.querySelector("summary").textContent = SectionTitles.sectionTitle(data.detectedContentType, detailEl.dataset.field);
-    detailEl.querySelector(".result-block").textContent = value;
-  }
+  approachEl.hidden = !data.solution;
+  approachTitleEl.textContent = SectionTitles.approachTitle(data.detectedContentType);
+  approachTextEl.textContent = data.solution || "";
 }
 
 /** Shows the newest shared-screen JPEG; the previous object URL is released so memory stays flat. */
@@ -135,7 +134,8 @@ function updateLiveStatus() {
     liveStatusEl.textContent = `Live · ${frameTime}`;
     return;
   }
-  const reason = socket && socket.connected ? "sharing on the Mac is paused" : "reconnecting";
+  // Connected but no frame: the Mac app re-sends even a still screen every 2 s, so it has a problem (see its IH menu).
+  const reason = socket && socket.connected ? "check the IH menu on the Mac" : "reconnecting";
   liveStatusEl.textContent = `No new frame for ${Math.round(ageMs / 1000)}s (${reason}) · last ${frameTime}`;
 }
 
@@ -150,9 +150,7 @@ function renderAnswerSoFar({ summary, codeSnippet }) {
   summaryEl.textContent = summary || "Writing the answer…";
   renderCode(codeSnippet || "");
   complexityEl.hidden = true;
-  for (const detailEl of detailEls) {
-    detailEl.hidden = true;
-  }
+  approachEl.hidden = true;
 }
 
 /** Shown only while offline: a healthy connection needs no line on a small screen. */

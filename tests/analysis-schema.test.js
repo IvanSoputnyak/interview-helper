@@ -5,12 +5,10 @@ const fs = require("fs");
 const contract = require("../shared/analysis-contract.json");
 const {
   ANALYSIS_KEYS,
-  DEFAULT_MODEL,
   analysisJsonSchema,
   buildExplainPrompt,
   buildImprovePrompt,
   pickAnalysisFields,
-  resolveModel,
   stripCodeFences,
   stripInlineCodeMarks,
   withOriginalQuestionIfMissing,
@@ -26,11 +24,6 @@ test("generated Swift contract is up to date (run `npm run contract` after editi
 test("renderSwift escapes quotes, backslashes, and newlines", () => {
   const swift = renderSwift({ ...contract, systemPrompt: 'say "hi"\\\nbye' });
   assert.match(swift, /static let systemPrompt = "say \\"hi\\"\\\\\\nbye"/);
-});
-
-test("default model is not also listed as retired", () => {
-  assert.ok(contract.defaultModel);
-  assert.equal(contract.retiredDefaultModels.includes(contract.defaultModel), false);
 });
 
 test("explain prompt asks for plain text without fences", () => {
@@ -97,22 +90,6 @@ test("buildImprovePrompt renders missing fields as empty", () => {
 
 test("buildImprovePrompt matches the cross-language fixture exactly", () => {
   assert.equal(buildImprovePrompt(improveFixture.analysis), improveFixture.expectedImprovePrompt);
-});
-
-test("resolveModel with no configured model returns the contract default", () => {
-  assert.equal(resolveModel(undefined), DEFAULT_MODEL);
-});
-
-test("resolveModel with a blank model returns the contract default", () => {
-  assert.equal(resolveModel("   "), DEFAULT_MODEL);
-});
-
-test("resolveModel with a retired default returns the current default", () => {
-  assert.equal(resolveModel("gpt-4.1-mini"), DEFAULT_MODEL);
-});
-
-test("resolveModel keeps a deliberate custom model, trimmed", () => {
-  assert.equal(resolveModel(" gpt-6-astra "), "gpt-6-astra");
 });
 
 test("pickAnalysisFields drops non-schema keys such as raw and id", () => {

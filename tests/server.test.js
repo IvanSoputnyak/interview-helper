@@ -132,18 +132,6 @@ test("another device cannot change the model", NEEDS_LAN, async () => {
   assert.equal(response.status, 403);
 });
 
-test("the share page opens on this Mac", async () => {
-  assert.equal((await fetch(`${baseUrl}/broadcast`)).status, 200);
-});
-
-test("the share page is refused to another device", NEEDS_LAN, async () => {
-  assert.equal((await fetch(`${phoneUrl}/broadcast`)).status, 403);
-});
-
-test("broadcast.html cannot bypass the this-Mac check", NEEDS_LAN, async () => {
-  assert.equal((await fetch(`${phoneUrl}/broadcast.html`)).status, 403);
-});
-
 test("screenshot upload is refused to another device", NEEDS_LAN, async () => {
   const response = await fetch(`${phoneUrl}/api/analyze`, { method: "POST", body: screenshotForm() });
   assert.equal(response.status, 403);

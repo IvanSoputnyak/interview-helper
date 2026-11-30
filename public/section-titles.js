@@ -1,25 +1,22 @@
-// Titles of the viewer's folded sections, named for the kind of task on screen (detectedContentType in
+// Title of the viewer's collapsed "approach" section, named for the kind of task on screen (detectedContentType in
 // shared/analysis-contract.json), so "Issues" shows for a code review instead of "Steps".
 // Loaded as a plain <script> in the browser (global `SectionTitles`) and with require() in the Node tests.
 (function exportSectionTitles(root) {
-  /** Coding challenges and any task without its own titles below. */
-  const DEFAULT_TITLES = {
-    solution: "Steps",
-  };
+  /** Coding challenges and any task without its own title below. */
+  const DEFAULT_TITLE = "Steps";
   const TITLES_BY_CONTENT_TYPE = {
-    code_review: { solution: "Issues" },
-    code_fix: { solution: "What to fix" },
-    system_design: { solution: "Main parts" },
-    multiple_choice: { solution: "Why not the others" },
+    code_review: "Issues",
+    code_fix: "What to fix",
+    system_design: "Main parts",
+    multiple_choice: "Why not the others",
   };
 
-  /** Title of the section showing analysis field `field` for an analysis of kind `contentType`. */
-  function sectionTitle(contentType, field) {
-    const titles = TITLES_BY_CONTENT_TYPE[contentType] || {};
-    return titles[field] || DEFAULT_TITLES[field];
+  /** Title of the approach section for an analysis of kind `contentType`. */
+  function approachTitle(contentType) {
+    return TITLES_BY_CONTENT_TYPE[contentType] || DEFAULT_TITLE;
   }
 
-  const api = { sectionTitle };
+  const api = { approachTitle };
   if (typeof module === "object" && module.exports) {
     module.exports = api;
   } else {

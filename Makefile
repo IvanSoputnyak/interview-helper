@@ -9,7 +9,7 @@ SWIFT   ?= swift
 SWIFT_PKG := macos-native
 APP_NAME := InterviewHelperMac
 
-.PHONY: all help install test start dev contract mac-native mac-app mac-app-debug mac-icon swift-build package-mac clean distclean env
+.PHONY: all help install test start dev contract mac-native mac-app mac-app-debug mac-icon swift-build clean distclean env
 
 # Local setup + builds: env file, deps, Swift debug build (does not launch the GUI app).
 all: env install swift-build
@@ -30,7 +30,6 @@ help:
 	@echo "  make mac-app-debug Debug .app + open (same; use Run and Debug in Cursor + CodeLLDB to debug that binary)"
 	@echo "  make swift-build   Debug-build the Swift package"
 	@echo "  make mac-icon      Rebuild AppIcon.icns from macos-native/Resources/AppIcon-1024.png"
-	@echo "  make package-mac   Release-build + dist/$(APP_NAME).app"
 	@echo "  make clean         Remove dist/ and Swift build output"
 	@echo "  make distclean     clean + remove node_modules/"
 	@echo ""
@@ -70,9 +69,6 @@ mac-icon:
 
 swift-build:
 	$(SWIFT) build --package-path $(SWIFT_PKG)
-
-package-mac:
-	$(NPM) run package:mac
 
 clean:
 	rm -rf dist "$(SWIFT_PKG)/.build" "$(HOME)/Library/Caches/InterviewHelper/swift-test"

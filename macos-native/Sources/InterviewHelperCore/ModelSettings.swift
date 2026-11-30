@@ -51,7 +51,7 @@ public struct ModelSettings: Equatable, Sendable {
         }
     }
 
-    /// `stored` when it is on the list; otherwise (unset, retired, or a model typed into older versions) the default.
+    /// `stored` when it is on the list; otherwise (unset, or a model that is no longer offered) the default.
     static func offeredModel(_ stored: String?) -> String {
         let trimmed = stored?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         return modelChoices.contains { $0.model == trimmed } ? trimmed : OpenAIAnalyzer.defaultModel

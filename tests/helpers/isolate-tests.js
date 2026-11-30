@@ -12,9 +12,6 @@ const BLOCKED_MESSAGE = "Real OpenAI API calls are blocked in tests; point OPENA
 // A test that needs a key sets its own fake one together with OPENAI_BASE_URL.
 process.env.OPENAI_API_KEY = "";
 delete process.env.OPENAI_BASE_URL;
-// Same for the model choice in .env: empty means "use the defaults", so test results never depend on .env.
-process.env.OPENAI_MODEL = "";
-process.env.OPENAI_REASONING_EFFORT = "";
 
 const settingsDir = fs.mkdtempSync(path.join(os.tmpdir(), "ih-test-settings-"));
 process.env.SETTINGS_PATH = path.join(settingsDir, "settings.json");
