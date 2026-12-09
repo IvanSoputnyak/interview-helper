@@ -32,8 +32,19 @@ struct AnalysisSchemaContractTests {
 
 @Suite("Prompts from contract")
 struct PromptContractTests {
+    /// The rule that makes answers default to Python when the screen shows no language.
+    private static let pythonDefaultRule = "if no language is shown, use Python"
+
     @Test func test_defaultBundledPrompt_isContractDefault() {
         #expect(AnalyzePrompt.defaultBundled == AnalysisContract.defaultAnalyzePrompt)
+    }
+
+    @Test func test_systemPrompt_whenNoLanguageShown_defaultsToPython() {
+        #expect(AnalysisContract.systemPrompt.contains(Self.pythonDefaultRule))
+    }
+
+    @Test func test_defaultBundledPrompt_whenNoLanguageShown_defaultsToPython() {
+        #expect(AnalyzePrompt.defaultBundled.contains(Self.pythonDefaultRule))
     }
 
     @Test func test_improvePrompt_startsWithContractInstructions() {

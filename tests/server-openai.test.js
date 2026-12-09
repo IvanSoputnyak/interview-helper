@@ -108,10 +108,13 @@ function startFakeOpenAI() {
   return new Promise((resolve) => fakeOpenAI.listen(0, "127.0.0.1", resolve));
 }
 
-async function analyze({ question } = {}) {
+async function analyze({ question, prompt } = {}) {
   const form = new FormData();
   if (question !== undefined) {
     form.append("question", question);
+  }
+  if (prompt !== undefined) {
+    form.append("prompt", prompt);
   }
   form.append("screenshot", new Blob([new Uint8Array([137, 80, 78, 71])], { type: "image/png" }), "c.png");
   const response = await fetch(`${baseUrl}/api/analyze`, { method: "POST", body: form });
@@ -246,6 +249,19 @@ test("health reports the model and effort in use", async () => {
 test("analyze sends the contract system prompt", async () => {
   replyWith(ANALYZE, analysisJSON({ summary: "s", question: "Two sum" }));
   await analyze();
+  assert.equal(fakeRequests.at(-1).input[0].content, contract.systemPrompt);
+});
+
+test("analyze with a custom prompt sends it in place of the default prompt", async () => {
+  replyWith(ANALYZE, analysisJSON({ summary: "s", question: "Two sum" }));
+  await analyze({ prompt: "Solve the task on screen." });
+  assert.equal(fakeRequests.at(-1).input[1].content[0].text, "Solve the task on screen.");
+});
+
+// The contract system prompt carries the Python default (see analysis-schema.test.js), so a custom prompt keeps it.
+test("analyze with a custom prompt still sends the contract system prompt", async () => {
+  replyWith(ANALYZE, analysisJSON({ summary: "s", question: "Two sum" }));
+  await analyze({ prompt: "Solve the task on screen." });
   assert.equal(fakeRequests.at(-1).input[0].content, contract.systemPrompt);
 });
 

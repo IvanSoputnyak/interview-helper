@@ -26,6 +26,17 @@ test("renderSwift escapes quotes, backslashes, and newlines", () => {
   assert.match(swift, /static let systemPrompt = "say \\"hi\\"\\\\\\nbye"/);
 });
 
+/** The rule that makes answers default to Python when the screen shows no language. */
+const PYTHON_DEFAULT_RULE = /if no language is shown, use Python/;
+
+test("system prompt defaults code to Python when no language is shown", () => {
+  assert.match(contract.systemPrompt, PYTHON_DEFAULT_RULE);
+});
+
+test("default analyze prompt defaults code to Python when no language is shown", () => {
+  assert.match(contract.defaultAnalyzePrompt.join("\n"), PYTHON_DEFAULT_RULE);
+});
+
 test("explain prompt asks for plain text without fences", () => {
   assert.match(contract.explainInstructions.join("\n"), /no markdown, no code fences/);
 });
