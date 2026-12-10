@@ -68,8 +68,7 @@ ENTITLEMENTS="$SWIFT_DIR/InterviewHelperMac.entitlements"
 if [[ -x "$(command -v codesign)" ]]; then
   # A real certificate keeps the app's identity across rebuilds, so the Screen Recording permission is granted once.
   # Ad-hoc ("-") ties the permission to one exact build, and macOS asks again after every rebuild.
-  SIGN_IDENTITY="${CODESIGN_IDENTITY:-$(security find-identity -v -p codesigning | awk '/Apple Development/ { print $2; exit }')}"
-  SIGN_IDENTITY="${SIGN_IDENTITY:--}"
+  SIGN_IDENTITY="$(bash "$ROOT_DIR/scripts/signing-identity.sh")"
   if [[ "$SIGN_IDENTITY" == "-" ]]; then
     echo "Signing ad-hoc (no Apple Development certificate): Screen Recording will be asked again after each rebuild."
   else

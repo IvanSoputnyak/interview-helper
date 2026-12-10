@@ -38,6 +38,10 @@ make env && make install
 make start
 ```
 
+### Desktop icon
+
+`make desktop-icon` puts **Start Interview Helper** on the Desktop. Double-click it to start the server (skipped if it is already running; output goes to `data/server.log`) and open the app; if something is missing it says what in an alert. The first time, macOS asks whether **Start Interview Helper** may access files in your Desktop folder (where this repo lives): choose **Allow**. The server keeps running in the background after you quit the app; restarting the Mac stops it. Run `make desktop-icon` again if you move the repo folder.
+
 Other useful targets: `make all` (env + install + Swift build), `make test`, `make start`, `make dev`, `make clean`.  
 Run `make` or `make help` for the full list.
 
@@ -72,7 +76,7 @@ Mac (IH → Share to phone) ──on every change──▶ server on the Mac ─
 
 ### Each time you use it
 
-1. **Start the server** on the Mac:
+1. **Start the server** on the Mac (or double-click the [desktop icon](#desktop-icon), which also opens the app):
    ```bash
    make start
    ```
