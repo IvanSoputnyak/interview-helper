@@ -10,6 +10,7 @@ const {
   DEFAULT_ANALYZE_PROMPT,
   EXPLAIN_SYSTEM_PROMPT,
   IMPROVE_SYSTEM_PROMPT,
+  MULTI_SCREEN_PROMPT,
   SYSTEM_PROMPT,
   analysisJsonSchema,
   buildExplainPrompt,
@@ -50,6 +51,10 @@ const FRAME_ACK_TIMEOUT_MS = 5000;
 /** While an answer is being written, phones get the summary and code so far at most this often. */
 const PARTIAL_ANSWER_INTERVAL_MS = 150;
 const FRAME_MIME_TYPE = "image/jpeg";
+/** Screens saved for one long question; more makes the answer slower and costlier for little gain. */
+const MAX_CAPTURED_FRAMES = 6;
+const TOO_MANY_CAPTURES_MESSAGE = `Up to ${MAX_CAPTURED_FRAMES} screens. Analyze or discard them first.`;
+const NOTHING_CAPTURED_MESSAGE = "No saved screens yet. Tap Capture first.";
 const NO_SHARED_SCREEN_MESSAGE =
   "No shared screen yet. On the Mac, click IH → Share to phone.";
 const ANSWER_REPLACED_MESSAGE =
@@ -89,6 +94,8 @@ let latestAnalysis = NO_ANALYSIS;
 let aiSettings = loadSettings(SETTINGS_PATH, DEFAULT_AI_SETTINGS);
 /** Latest JPEG frame of the shared screen, or null while nothing is being shared. */
 let latestFrame = null;
+/** Frames saved with the phone's Capture button, oldest first: the pieces of one long question. */
+let capturedFrames = [];
 
 /** Sharing the screen and uploading screenshots are for this Mac only; phones on the Wi-Fi just watch and ask. */
 function requireThisMac(req, res, next) {
@@ -186,6 +193,12 @@ function clearFrame() {
   io.emit("screen:stop");
 }
 
+/** Makes `frames` the saved screens and tells every viewer how many there are. */
+function setCapturedFrames(frames) {
+  capturedFrames = frames;
+  io.emit("captures:update", { count: capturedFrames.length });
+}
+
 /** Port the server is bound to, or `fallback` before it listens. */
 function boundPort(fallback) {
   const address = httpServer.address();
@@ -206,6 +219,7 @@ app.use("/vendor/highlight", express.static(path.join(__dirname, "node_modules",
 
 io.on("connection", (socket) => {
   socket.emit("analysis:update", latestAnalysis);
+  socket.emit("captures:update", { count: capturedFrames.length });
   // A viewer that slept through "screen:stop" still learns that sharing ended.
   if (latestFrame) {
     sendLiveFrame(socket);
@@ -292,13 +306,14 @@ async function streamAnswerText(request) {
   }
 }
 
-/** Runs the analysis model on one image and makes the result the live analysis. */
-async function analyzeImage(mimeType, imageBytes, prompt) {
+/** Runs the analysis model on `images` (sent in order, after the prompt) and makes the result the live analysis. */
+async function analyzeImages(mimeType, images, prompt) {
+  const imageParts = images.map((imageBytes) => ({
+    type: "input_image",
+    image_url: `data:${mimeType};base64,${imageBytes.toString("base64")}`,
+  }));
   const outputText = await streamAnswerText(
-    modelRequest(SYSTEM_PROMPT, [
-      { type: "input_text", text: prompt },
-      { type: "input_image", image_url: `data:${mimeType};base64,${imageBytes.toString("base64")}` },
-    ], ANALYZE_SCHEMA_NAME),
+    modelRequest(SYSTEM_PROMPT, [{ type: "input_text", text: prompt }, ...imageParts], ANALYZE_SCHEMA_NAME),
   );
   commitAnalysis({
     id: crypto.randomUUID(),
@@ -315,7 +330,7 @@ app.post(
   requireScreenshot,
   requireOpenAI,
   jsonRoute("Failed to analyze screenshot.", async (req, res) => {
-    res.json(await analyzeImage(req.file.mimetype, req.file.buffer, req.body.prompt || DEFAULT_ANALYZE_PROMPT));
+    res.json(await analyzeImages(req.file.mimetype, [req.file.buffer], req.body.prompt || DEFAULT_ANALYZE_PROMPT));
   }),
 );
 
@@ -329,9 +344,53 @@ app.post(
     if (!latestFrame) {
       return res.status(503).json({ error: NO_SHARED_SCREEN_MESSAGE });
     }
-    return res.json(await analyzeImage(FRAME_MIME_TYPE, latestFrame, DEFAULT_ANALYZE_PROMPT));
+    return res.json(await analyzeImages(FRAME_MIME_TYPE, [latestFrame], DEFAULT_ANALYZE_PROMPT));
   }),
 );
+
+/**
+ * Saves the live frame as the next piece of a long question. The same picture as the last saved one (Capture tapped
+ * again before scrolling) is not saved twice; the reply says so with `saved: false`.
+ */
+app.post("/api/capture", (_req, res) => {
+  // 503 like analyze-screen: right after a server restart the Mac's next frame may not have arrived yet.
+  if (!latestFrame) {
+    return res.status(503).json({ error: NO_SHARED_SCREEN_MESSAGE });
+  }
+  const lastCaptured = capturedFrames.at(-1);
+  if (lastCaptured && lastCaptured.equals(latestFrame)) {
+    return res.json({ count: capturedFrames.length, saved: false });
+  }
+  if (capturedFrames.length >= MAX_CAPTURED_FRAMES) {
+    return res.status(409).json({ error: TOO_MANY_CAPTURES_MESSAGE });
+  }
+  setCapturedFrames([...capturedFrames, latestFrame]);
+  return res.json({ count: capturedFrames.length, saved: true });
+});
+
+/**
+ * Analyzes every saved screen together as one question. On success those screens are dropped; screens saved while it
+ * ran are kept (by identity, so a Discard and new Capture meanwhile keep the new one). On failure all are kept.
+ */
+app.post(
+  "/api/analyze-captures",
+  requireOpenAI,
+  jsonRoute("Failed to analyze the saved screens.", async (_req, res) => {
+    const framesToAnalyze = capturedFrames;
+    if (framesToAnalyze.length === 0) {
+      return res.status(400).json({ error: NOTHING_CAPTURED_MESSAGE });
+    }
+    const analysis = await analyzeImages(FRAME_MIME_TYPE, framesToAnalyze, MULTI_SCREEN_PROMPT);
+    setCapturedFrames(capturedFrames.filter((frame) => !framesToAnalyze.includes(frame)));
+    return res.json(analysis);
+  }),
+);
+
+/** Forgets the saved screens on every viewer, to start a long question over. */
+app.post("/api/captures/discard", (_req, res) => {
+  setCapturedFrames([]);
+  res.json({ count: 0 });
+});
 
 /**
  * Snapshot of the live analysis for improve/explain (a concurrent analyze may replace latestAnalysis while the model

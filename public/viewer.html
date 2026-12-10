@@ -18,6 +18,15 @@
         Waiting for a shared screen… On the Mac, click IH → Share to phone.
       </div>
       <button id="analyzeScreenBtn" class="primary">Capture &amp; analyze</button>
+      <!-- Long questions: save the screen, scroll, save again, then analyze all saved screens as one question. -->
+      <div class="button-row">
+        <button id="captureBtn">Capture</button>
+      </div>
+      <!-- Shown only while screens are saved (see renderCaptureCount in viewer.js). -->
+      <div id="capturesRow" class="button-row" hidden>
+        <button id="analyzeCapturesBtn"></button>
+        <button id="discardCapturesBtn">Discard</button>
+      </div>
       <div id="analyzeStatus" class="muted small"></div>
 
       <!-- Hidden until the first analysis arrives. -->
@@ -52,6 +61,7 @@
     <script src="/request-retry.js"></script>
     <script src="/explain-format.js"></script>
     <script src="/section-titles.js"></script>
+    <script src="/captures-format.js"></script>
     <script src="/viewer.js"></script>
   </body>
 </html>

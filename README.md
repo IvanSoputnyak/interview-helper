@@ -7,6 +7,7 @@ Menu bar app: capture a coding question, analyze it with OpenAI, view results on
 - Native macOS tray app (Swift/AppKit), no Electron. Requires macOS 14+ (ScreenCaptureKit).
 - Global hotkey: `Option + Shift + S` (captures the display under the cursor, leaving out Interview Helper's own windows; downscaled to 2048px). If another app already owns the shortcut, the menu item says "hotkey unavailable" and still works.
 - **AI uses the default key in `.env` through the local server** (`make start`, nothing to type); a capture made on the Mac also shows on the phone. To use a different key on the Mac, check **Use my own OpenAI key** in Settings: the app then calls OpenAI directly with it (the phone keeps the default key, and Mac captures stop showing on the phone). Unchecking deletes no key.
+- **Long questions on the phone**: **Capture** saves the screen, you scroll and capture again (up to 6 screens), then **Analyze N screens** sends them all as one question.
 - **Share to phone**: in the IH menu; while on, the app sends the screen under the mouse to the server whenever it changes (checked about 7 times a second; a still screen is re-sent every 2 s), and the IH icon turns solid to show it is live (solid with **!**: something is wrong; the menu's **Phone** line says what). Turning it off or quitting clears the picture on the phone.
 - Your own API key (optional) stored in Keychain; minimal Q&A history on disk (question, answer code, id, timestamp), viewable via menu **Show history** or the **History** button.
 - **Auto-reconnect**: network drops and OpenAI 408/429/5xx are retried up to 3× (1s/2s/4s backoff); timeouts (client or 504) are retried only once, since a slow reasoning answer already waited the full 180s; when offline, waits up to 30s for the network first. Progress shows in the menu status and on the Improve / Explain buttons. Bad keys, other 4xx, and `insufficient_quota` fail immediately.
@@ -94,6 +95,7 @@ Mac (IH → Share to phone) ──on every change──▶ server on the Mac ─
 
 - **Live screen**: the page opens on the Mac's screen, updated within about a quarter of a second of a change. The line under it says `Live · <time>` with the time of the last frame; if that time stops changing, the share has paused (see troubleshooting). Pinch to zoom in on small text.
 - **Capture & analyze**: sends the newest frame to the AI, which works out what the screen asks for and does that: solve a coding challenge, review code, fix a bug or error message, explain or refactor code, write tests or a query, or answer a design or multiple-choice question. The answer appears below while the AI is still writing it: first a short summary (the answer or verdict), then the code (numbered and colored like in an editor; swipe sideways on long lines); time/memory (when speed matters) follow once it is done, all in plain words. The approach is folded away and named for the task, for example **Steps** for a challenge or **Issues** for a code review; tap it to open it. For a step-by-step walkthrough, tap **Explain**.
+- **Capture** (for a question longer than one screen): saves the screen you see now without analyzing it. Scroll the question on the Mac, tap **Capture** again, and repeat until you have all of it (up to 6 screens). **Analyze N screens** then sends them all to the AI, in order, as one question; it is OK if they overlap. Tapping **Capture** before the screen changed saves nothing and says to scroll first. Every phone sees the same saved screens. **Discard** throws them away to start over; after a successful analysis they are emptied by themselves (if it fails they are kept, so just tap again). **Capture & analyze** still analyzes only the current screen and leaves saved screens alone.
 - **Explain**: a short beginner walkthrough of the current answer in a box like the code block: **Idea**, **Example**, numbered steps, **Answer** and **Watch out**. It appears under **Explained simply**.
 - **Improve**: asks the AI to re-check the answer for bugs, missed edge cases and speed, and replaces it with the improved version.
 - **Clear**: removes the current answer from every phone, leaving just the live screen and **Capture & analyze**.
@@ -107,7 +109,7 @@ You don't need to reload anything; both pages recover on their own.
 - **Wi‑Fi drops or the server restarts**: the phone shows **Connection lost · reconnecting…** in red and keeps trying every few seconds; on the Mac the IH icon shows **!** and the menu's **Phone** line says it can't reach the server. Both recover on their own once the server is back: the phone gets the latest answer and screen again, and the Mac keeps sharing (no need to turn Share to phone on again).
 - **Phone was locked or you switched apps**: when you come back after 5 seconds or more, the viewer reconnects at once, so the picture is current within a second or two.
 - **Frozen picture**: if no new frame arrives for 5 seconds, the line under the screen says **No new frame for …s** and why (reconnecting, or a problem on the Mac), so a frozen picture is never mistaken for live.
-- **A button fails mid-request** (Capture & analyze, Improve, Explain): it's retried automatically up to 3 times (after 1, 2 and 4 seconds) and shows **Reconnecting (1/3)…**. If the phone is offline, it first shows **Waiting for connection…** and waits up to 30 seconds for the connection to return, then continues. Problems that retrying can't fix (such as a missing API key) are shown at once.
+- **A button fails mid-request** (Capture & analyze, Capture, Analyze N screens, Improve, Explain): it's retried automatically up to 3 times (after 1, 2 and 4 seconds) and shows **Reconnecting (1/3)…**. If the phone is offline, it first shows **Waiting for connection…** and waits up to 30 seconds for the connection to return, then continues. Problems that retrying can't fix (such as a missing API key) are shown at once.
 - **OpenAI is busy or rate-limited**: the server retries OpenAI twice by itself before reporting an error.
 - **Not recovered automatically**: if you turn Share to phone off (or quit the app), turn it on again from the IH menu.
 
@@ -116,8 +118,8 @@ You don't need to reload anything; both pages recover on their own.
 ### Privacy
 
 - The live picture only travels over your Wi‑Fi, from the Mac to the server (also on the Mac) to your phone.
-- Only the single frame you analyze goes to OpenAI.
-- When you turn **Share to phone** off or quit the app, the server forgets the last frame and the phone clears the picture, so an old screen is never shown or analyzed later.
+- Only the frames you analyze go to OpenAI: the current one for **Capture & analyze**, or the screens you saved with **Capture**.
+- When you turn **Share to phone** off or quit the app, the server forgets the last frame and the phone clears the picture, so an old screen is never shown or analyzed later. Screens saved with **Capture** are kept (in memory only) until you analyze or discard them, or the server stops.
 - There is no password: anyone on the same Wi‑Fi who opens `h.local` can watch the shared screen and tap the buttons (which spends your OpenAI credit). Use it on your home Wi‑Fi, not on café or office networks.
 - Only the Mac running the server can share a screen or replace it; phones can only watch and ask.
 
@@ -132,7 +134,8 @@ You don't need to reload anything; both pages recover on their own.
 | "No new frame for …s (check the IH menu on the Mac)" | The app stopped sending: the IH icon shows **!** and the menu's **Phone** line says why (usually Screen Recording permission). |
 | "Sharing stopped on the Mac" | Share to phone was turned off or the app quit. Turn it on again from the IH menu. |
 | "No new frame for …s (reconnecting)" or "Connection lost" that never clears | The server isn't running or the Wi‑Fi is down. Check the Terminal running `make start` and the phone's Wi‑Fi; the page reconnects by itself once it can. |
-| "No shared screen yet" when tapping Capture & analyze | Turn on **IH → Share to phone** first. (Right after a server restart the phone retries this for a few seconds while the Mac reconnects.) |
+| "Up to 6 screens. Analyze or discard them first." | Tap **Analyze 6 screens** (or **Discard**), then capture the rest of the question. |
+| "No shared screen yet" when tapping Capture & analyze or Capture | Turn on **IH → Share to phone** first. (Right after a server restart the phone retries this for a few seconds while the Mac reconnects.) |
 | "OPENAI_API_KEY is missing." | Add the key to `.env` and restart the server (`Ctrl+C`, then `make start`). |
 | Text in the analysis looks wrong | The AI sees the screen shrunk to at most 2048px on its longest side. Make the text bigger on the Mac (zoom in), then capture again. |
 

@@ -44,9 +44,9 @@ test("a socket needs no token to connect", async () => {
 });
 
 // Runs before any frame is shared, so the viewer is told nothing is being shared.
-test("a new socket immediately receives the latest analysis and screen:stop", async () => {
+test("a new socket immediately receives the latest analysis, the saved-screen count and screen:stop", async () => {
   const { packets } = await client.connect();
-  assert.deepEqual(eventNames(packets), ["analysis:update", "screen:stop"]);
+  assert.deepEqual(eventNames(packets), ["analysis:update", "captures:update", "screen:stop"]);
 });
 
 /** POSTs one frame the way the Mac app's "Share to phone" does. */
@@ -83,12 +83,12 @@ test("screen:stop from a phone does not stop sharing", NEEDS_LAN, async () => {
   assertSameFrame(binaryAttachment((await client.connect()).packets), frame);
 });
 
-test("a viewer that reconnects is resent the analysis and latest frame", async () => {
+test("a viewer that reconnects is resent the analysis, the saved-screen count and latest frame", async () => {
   await postFrame(Buffer.from([0xff, 0xd8, 3]));
 
   const { packets } = await client.connect();
 
-  assert.deepEqual(eventNames(packets), ["analysis:update", "screen:frame"]);
+  assert.deepEqual(eventNames(packets), ["analysis:update", "captures:update", "screen:frame"]);
 });
 
 test("a viewer disconnecting does not clear the shared frame", async () => {
@@ -190,4 +190,21 @@ test("another device cannot send frames", NEEDS_LAN, async () => {
 
 test("another device cannot stop sharing", NEEDS_LAN, async () => {
   assert.equal((await fetch(`${phoneUrl}/api/frame/stop`, { method: "POST" })).status, 403);
+});
+
+test("a phone on the network can save the shared screen for a long question", NEEDS_LAN, async () => {
+  await postFrame(Buffer.from([0xff, 0xd8, 40]));
+  assert.equal((await fetch(`${phoneUrl}/api/capture`, { method: "POST" })).status, 200);
+});
+
+// This file runs the server without an API key.
+test("analyzing saved screens without an API key answers 400 that says the key is missing", async () => {
+  await postFrame(Buffer.from([0xff, 0xd8, 41]));
+  await fetch(`${baseUrl}/api/capture`, { method: "POST" });
+  const response = await fetch(`${baseUrl}/api/analyze-captures`, { method: "POST" });
+  assert.deepEqual([response.status, (await response.json()).error], [400, "OPENAI_API_KEY is missing."]);
+});
+
+test("a phone on the network can discard the saved screens", NEEDS_LAN, async () => {
+  assert.equal((await fetch(`${phoneUrl}/api/captures/discard`, { method: "POST" })).status, 200);
 });

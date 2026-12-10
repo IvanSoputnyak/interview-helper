@@ -260,6 +260,11 @@ input[type="text"] {
   flex: 1;
 }
 
+/* "Analyze 3 screens" is the main action of its row: give it room to stay on one line next to Discard. */
+.viewer #analyzeCapturesBtn {
+  flex: 2;
+}
+
 .viewer h3 {
   margin: 20px 0 4px;
   font-size: 1.06rem;

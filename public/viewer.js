@@ -12,6 +12,10 @@ const liveScreenEl = document.getElementById("liveScreen");
 const liveStatusEl = document.getElementById("liveStatus");
 const analyzeScreenBtn = document.getElementById("analyzeScreenBtn");
 const analyzeStatusEl = document.getElementById("analyzeStatus");
+const captureBtn = document.getElementById("captureBtn");
+const capturesRowEl = document.getElementById("capturesRow");
+const analyzeCapturesBtn = document.getElementById("analyzeCapturesBtn");
+const discardCapturesBtn = document.getElementById("discardCapturesBtn");
 const improveBtn = document.getElementById("improveBtn");
 const clearBtn = document.getElementById("clearBtn");
 const explainBtn = document.getElementById("explainBtn");
@@ -214,6 +218,12 @@ async function runAction({ button, statusEl, busyText, route, body = {} }, descr
   }
 }
 
+/** Shows a new analysis from Capture & analyze or Analyze N screens; returns the status line. */
+function showNewAnalysis(payload) {
+  renderAnalysis(payload);
+  return "Done.";
+}
+
 function analyzeScreen() {
   const action = {
     button: analyzeScreenBtn,
@@ -221,10 +231,7 @@ function analyzeScreen() {
     busyText: "Analyzing the screen…",
     route: "/api/analyze-screen",
   };
-  return runAction(action, (payload) => {
-    renderAnalysis(payload);
-    return "Done.";
-  });
+  return runAction(action, showNewAnalysis);
 }
 
 function improveSolution() {
@@ -249,6 +256,41 @@ function explainSolution() {
     explainedCardEl.hidden = false;
     explainedCardEl.scrollIntoView({ behavior: "smooth" });
     return "Explained below.";
+  });
+}
+
+/** "Analyze N screens" and Discard appear only while screens are saved for a long question. */
+function renderCaptureCount({ count }) {
+  capturesRowEl.hidden = count === 0;
+  analyzeCapturesBtn.textContent = CapturesFormat.analyzeCapturesLabel(count);
+}
+
+/** Saves the shared screen as the next piece of a long question (every phone is told the new count). */
+function captureScreen() {
+  const action = { button: captureBtn, statusEl: analyzeStatusEl, busyText: "Saving the screen…", route: "/api/capture" };
+  return runAction(action, (payload) => {
+    renderCaptureCount(payload);
+    return CapturesFormat.captureResultText(payload);
+  });
+}
+
+/** Analyzes every saved screen together as one question. */
+function analyzeCaptures() {
+  const action = {
+    button: analyzeCapturesBtn,
+    statusEl: analyzeStatusEl,
+    busyText: "Analyzing the saved screens…",
+    route: "/api/analyze-captures",
+  };
+  return runAction(action, showNewAnalysis);
+}
+
+/** Forgets the saved screens on every phone, to start a long question over. */
+function discardCaptures() {
+  const action = { button: discardCapturesBtn, statusEl: analyzeStatusEl, busyText: "Discarding…", route: "/api/captures/discard" };
+  return runAction(action, (payload) => {
+    renderCaptureCount(payload);
+    return "";
   });
 }
 
@@ -282,6 +324,7 @@ function connect() {
   socket = io();
   socket.on("analysis:update", renderAnalysis);
   socket.on("analysis:partial", renderAnswerSoFar);
+  socket.on("captures:update", renderCaptureCount);
   // Confirming each frame tells the server to send the next (newest) one, so frames never queue on slow Wi-Fi.
   socket.on("screen:frame", (frame, confirm) => {
     renderFrame(frame);
@@ -294,6 +337,9 @@ function connect() {
   document.addEventListener("visibilitychange", reconnectAfterLongHide);
   setInterval(updateLiveStatus, STALE_CHECK_INTERVAL_MS);
   analyzeScreenBtn.addEventListener("click", analyzeScreen);
+  captureBtn.addEventListener("click", captureScreen);
+  analyzeCapturesBtn.addEventListener("click", analyzeCaptures);
+  discardCapturesBtn.addEventListener("click", discardCaptures);
   improveBtn.addEventListener("click", improveSolution);
   explainBtn.addEventListener("click", explainSolution);
   clearBtn.addEventListener("click", clearAnswer);

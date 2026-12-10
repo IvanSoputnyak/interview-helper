@@ -24,10 +24,17 @@ function analysisJSON(fields) {
   return JSON.stringify({ ...empty, detectedContentType: "coding_problem", ...fields });
 }
 
-/** Socket events ([name, payload]) a viewer receives until `lastEvent` arrives. */
+/** Waiting for a viewer event fails after this long instead of polling forever when the server never sends it. */
+const VIEWER_EVENT_WAIT_MS = 10000;
+
+/** Socket events ([name, payload]) a viewer receives until `lastEvent` arrives; throws if it does not arrive in time. */
 async function viewerEventsUntil(client, sid, lastEvent) {
   const events = [];
+  const deadline = Date.now() + VIEWER_EVENT_WAIT_MS;
   while (!events.some(([name]) => name === lastEvent)) {
+    if (Date.now() > deadline) {
+      throw new Error(`No "${lastEvent}" within ${VIEWER_EVENT_WAIT_MS} ms`);
+    }
     const packets = await client.poll(sid);
     for (const packet of packets.filter((p) => p.startsWith("42["))) {
       events.push(JSON.parse(packet.slice(2)));
@@ -149,6 +156,31 @@ async function improve() {
   return { status: response.status, body: await response.json() };
 }
 
+const capture = () => postJSON("/api/capture");
+const analyzeCaptures = () => postJSON("/api/analyze-captures");
+const discardCaptures = () => postJSON("/api/captures/discard");
+
+/** Shares `frame` and saves it as the next piece of a long question, as the phone's Capture button does. */
+async function captureFrame(frame) {
+  await shareFrame(frame);
+  return capture();
+}
+
+/** Image URLs of a captured model request, in the order they were sent. */
+function sentImages(request) {
+  return request.input[1].content.filter((part) => part.type === "input_image").map((part) => part.image_url);
+}
+
+function jpegDataUrl(frame) {
+  return `data:image/jpeg;base64,${frame.toString("base64")}`;
+}
+
+/** The count in the last "captures:update" a viewer received, once one arrives. */
+async function nextCaptureCount(client, sid) {
+  const events = await viewerEventsUntil(client, sid, "captures:update");
+  return events.filter(([name]) => name === "captures:update").at(-1)[1].count;
+}
+
 async function latest() {
   return (await fetch(`${baseUrl}/api/latest`)).json();
 }
@@ -185,6 +217,11 @@ test("analyze-screen before any frame is shared answers a retryable 503", async 
 test("analyze-screen before any frame is shared says how to start sharing", async () => {
   const { body } = await analyzeScreen();
   assert.match(body.error, /Share to phone/);
+});
+
+test("capture before any frame is shared answers a retryable 503 that says how to start sharing", async () => {
+  const { status, body } = await capture();
+  assert.deepEqual([status, /Share to phone/.test(body.error)], [503, true]);
 });
 
 test.after(async () => {
@@ -586,4 +623,217 @@ test("a stream that fails midway puts viewers back on the live answer", async ()
 
   assert.equal(status, 500);
   assert.equal(events.filter(([name]) => name === "analysis:update").at(-1)[1].id, live.id);
+});
+
+// Long questions: several screens saved with Capture, then analyzed together.
+test("capture saves the shared screen and answers the count", async () => {
+  await discardCaptures();
+  const { status, body } = await captureFrame(Buffer.from([0xff, 0xd8, 0xc1]));
+  assert.deepEqual([status, body], [200, { count: 1, saved: true }]);
+});
+
+test("capturing again before the screen changes does not save a copy", async () => {
+  await discardCaptures();
+  await captureFrame(Buffer.from([0xff, 0xd8, 0xc2]));
+  const { body } = await capture();
+  assert.deepEqual(body, { count: 1, saved: false });
+});
+
+test("the same screen can be saved again after discarding", async () => {
+  const frame = Buffer.from([0xff, 0xd8, 0xc3]);
+  await captureFrame(frame);
+  await discardCaptures();
+  const { body } = await capture();
+  assert.deepEqual(body, { count: 1, saved: true });
+});
+
+test("capture refuses a seventh screen with 409 and keeps the six", async () => {
+  await discardCaptures();
+  for (let index = 0; index < 6; index += 1) {
+    await captureFrame(Buffer.from([0xff, 0xd8, 0xd0, index]));
+  }
+  const { status, body } = await captureFrame(Buffer.from([0xff, 0xd8, 0xd0, 6]));
+  assert.deepEqual([status, /Up to 6 screens/.test(body.error)], [409, true]);
+});
+
+test("a refused seventh screen is not sent with the others", async () => {
+  await discardCaptures();
+  for (let index = 0; index < 7; index += 1) {
+    await captureFrame(Buffer.from([0xff, 0xd8, 0xd1, index]));
+  }
+  replyWith(ANALYZE, analysisJSON({ question: "Long" }));
+  await analyzeCaptures();
+  assert.equal(sentImages(fakeRequests.at(-1)).length, 6);
+});
+
+test("analyze-captures with nothing saved answers 400 that says to tap Capture", async () => {
+  await discardCaptures();
+  const { status, body } = await analyzeCaptures();
+  assert.deepEqual([status, /Capture/.test(body.error)], [400, true]);
+});
+
+test("analyze-captures sends every saved screen in the order it was captured", async () => {
+  await discardCaptures();
+  const frames = [Buffer.from([0xff, 0xd8, 0xc4]), Buffer.from([0xff, 0xd8, 0xc5]), Buffer.from([0xff, 0xd8, 0xc6])];
+  for (const frame of frames) {
+    await captureFrame(frame);
+  }
+  replyWith(ANALYZE, analysisJSON({ question: "Long question" }));
+  await analyzeCaptures();
+  assert.deepEqual(sentImages(fakeRequests.at(-1)), frames.map(jpegDataUrl));
+});
+
+test("analyze-captures sends the multi-screen note and then the default prompt", async () => {
+  await discardCaptures();
+  await captureFrame(Buffer.from([0xff, 0xd8, 0xc7]));
+  replyWith(ANALYZE, analysisJSON({ question: "Q" }));
+  await analyzeCaptures();
+  assert.equal(userText(fakeRequests.at(-1)), [contract.multiScreenNote, "", ...contract.defaultAnalyzePrompt].join("\n"));
+});
+
+test("analyze-captures makes its result the live analysis", async () => {
+  await discardCaptures();
+  await captureFrame(Buffer.from([0xff, 0xd8, 0xc8]));
+  replyWith(ANALYZE, analysisJSON({ question: "Long question" }));
+  const { body } = await analyzeCaptures();
+  assert.equal((await latest()).id, body.id);
+});
+
+test("a successful analyze-captures empties the saved screens", async () => {
+  await discardCaptures();
+  await captureFrame(Buffer.from([0xff, 0xd8, 0xc9]));
+  replyWith(ANALYZE, analysisJSON({ question: "Q" }));
+  await analyzeCaptures();
+  assert.equal((await analyzeCaptures()).status, 400);
+});
+
+test("a failed analyze-captures keeps the saved screens so the phone can try again", async () => {
+  await discardCaptures();
+  const frames = [Buffer.from([0xff, 0xd8, 0xca]), Buffer.from([0xff, 0xd8, 0xcb])];
+  for (const frame of frames) {
+    await captureFrame(frame);
+  }
+  replyWith(ANALYZE, "bad request", { status: 400 });
+  await analyzeCaptures();
+  replyWith(ANALYZE, analysisJSON({ question: "Q" }));
+  const retry = await analyzeCaptures();
+  // The status matters too: a 400 here would leave the failed request (which also had both screens) as the last one.
+  assert.deepEqual([retry.status, sentImages(fakeRequests.at(-1))], [200, frames.map(jpegDataUrl)]);
+});
+
+test("a screen captured while the saved ones are analyzed is kept for the next analysis", async () => {
+  await discardCaptures();
+  await captureFrame(Buffer.from([0xff, 0xd8, 0xcc]));
+  replyWith(ANALYZE, analysisJSON({ question: "First" }), { delayMs: 300 });
+  const running = analyzeCaptures();
+  const capturedMeanwhile = Buffer.from([0xff, 0xd8, 0xcd]);
+  await captureFrame(capturedMeanwhile);
+  await running;
+  replyWith(ANALYZE, analysisJSON({ question: "Second" }));
+  await analyzeCaptures();
+  assert.deepEqual(sentImages(fakeRequests.at(-1)), [jpegDataUrl(capturedMeanwhile)]);
+});
+
+test("discarding and capturing while the saved ones are analyzed keeps the new screen", async () => {
+  await discardCaptures();
+  await captureFrame(Buffer.from([0xff, 0xd8, 0xce]));
+  await captureFrame(Buffer.from([0xff, 0xd8, 0xcf]));
+  replyWith(ANALYZE, analysisJSON({ question: "First" }), { delayMs: 300 });
+  const running = analyzeCaptures();
+  await discardCaptures();
+  const capturedAfterDiscard = Buffer.from([0xff, 0xd8, 0xe0]);
+  await captureFrame(capturedAfterDiscard);
+  await running;
+  replyWith(ANALYZE, analysisJSON({ question: "Second" }));
+  await analyzeCaptures();
+  assert.deepEqual(sentImages(fakeRequests.at(-1)), [jpegDataUrl(capturedAfterDiscard)]);
+});
+
+test("discard empties the saved screens", async () => {
+  await captureFrame(Buffer.from([0xff, 0xd8, 0xe1]));
+  await discardCaptures();
+  assert.equal((await analyzeCaptures()).status, 400);
+});
+
+test("saved screens are kept when sharing stops", async () => {
+  await discardCaptures();
+  const frame = Buffer.from([0xff, 0xd8, 0xe2]);
+  const stopSharing = await shareFrame(frame);
+  await capture();
+  await stopSharing();
+  replyWith(ANALYZE, analysisJSON({ question: "Q" }));
+  await analyzeCaptures();
+  assert.deepEqual(sentImages(fakeRequests.at(-1)), [jpegDataUrl(frame)]);
+});
+
+test("Capture & analyze sends only the live screen while screens are saved", async () => {
+  await discardCaptures();
+  await captureFrame(Buffer.from([0xff, 0xd8, 0xe3]));
+  const live = Buffer.from([0xff, 0xd8, 0xe4]);
+  await shareFrame(live);
+  replyWith(ANALYZE, analysisJSON({ question: "One screen" }));
+  await analyzeScreen();
+  assert.deepEqual(sentImages(fakeRequests.at(-1)), [jpegDataUrl(live)]);
+});
+
+test("Capture & analyze leaves the saved screens for Analyze N screens", async () => {
+  await discardCaptures();
+  const saved = Buffer.from([0xff, 0xd8, 0xeb]);
+  await captureFrame(saved);
+  await shareFrame(Buffer.from([0xff, 0xd8, 0xec]));
+  replyWith(ANALYZE, analysisJSON({ question: "One screen" }));
+  await analyzeScreen();
+  replyWith(ANALYZE, analysisJSON({ question: "Long" }));
+  await analyzeCaptures();
+  assert.deepEqual(sentImages(fakeRequests.at(-1)), [jpegDataUrl(saved)]);
+});
+
+test("analyze sends the uploaded screenshot as exactly one image", async () => {
+  replyWith(ANALYZE, analysisJSON({ question: "Two sum" }));
+  await analyze();
+  assert.equal(sentImages(fakeRequests.at(-1)).length, 1);
+});
+
+test("clearing the answer leaves the saved screens alone", async () => {
+  await discardCaptures();
+  await captureFrame(Buffer.from([0xff, 0xd8, 0xe5]));
+  await postJSON("/api/clear");
+  replyWith(ANALYZE, analysisJSON({ question: "Q" }));
+  assert.equal((await analyzeCaptures()).status, 200);
+});
+
+test("every viewer is told the new count when a screen is saved", async () => {
+  await discardCaptures();
+  const client = createPollingClient(baseUrl);
+  const viewer = await client.connectViewer();
+  await shareFrame(Buffer.from([0xff, 0xd8, 0xe6]));
+  await capture();
+  assert.equal(await nextCaptureCount(client, viewer.sid), 1);
+});
+
+test("every viewer is told the count is 0 after discard", async () => {
+  await captureFrame(Buffer.from([0xff, 0xd8, 0xe7]));
+  const client = createPollingClient(baseUrl);
+  const viewer = await client.connectViewer();
+  await discardCaptures();
+  assert.equal(await nextCaptureCount(client, viewer.sid), 0);
+});
+
+test("every viewer is told the count is 0 after the saved screens are analyzed", async () => {
+  await discardCaptures();
+  await captureFrame(Buffer.from([0xff, 0xd8, 0xe8]));
+  const client = createPollingClient(baseUrl);
+  const viewer = await client.connectViewer();
+  replyWith(ANALYZE, analysisJSON({ question: "Q" }));
+  await analyzeCaptures();
+  assert.equal(await nextCaptureCount(client, viewer.sid), 0);
+});
+
+test("a viewer that connects is told how many screens are saved", async () => {
+  await discardCaptures();
+  await captureFrame(Buffer.from([0xff, 0xd8, 0xe9]));
+  await captureFrame(Buffer.from([0xff, 0xd8, 0xea]));
+  const { packets } = await createPollingClient(baseUrl).connect();
+  const countEvent = packets.find((packet) => packet.startsWith('42["captures:update"'));
+  assert.equal(JSON.parse(countEvent.slice(2))[1].count, 2);
 });
