@@ -30,11 +30,14 @@ const {
 } = require("./lib/local-network");
 const { loadSettings, saveSettings, validSettings } = require("./lib/ai-settings");
 const { streamedAnswer } = require("./lib/partial-analysis");
+const { deleteTask, listTasks, readTask, saveTask, screenFile } = require("./lib/saved-tasks");
 const contract = require("./shared/analysis-contract.json");
 
 const DEFAULT_PORT = Number(process.env.PORT) || 80;
 /** Where the Mac app's model choice is kept across restarts (data/ is git-ignored). */
 const SETTINGS_PATH = process.env.SETTINGS_PATH || path.join(__dirname, "data", "settings.json");
+/** Tasks saved with the phone's Save button (see lib/saved-tasks.js); kept until deleted in the Mac app's History. */
+const SAVED_TASKS_DIR = process.env.SAVED_TASKS_DIR || path.join(__dirname, "data", "saved");
 /**
  * Until the Mac app saves a choice: .env, then the contract defaults. "low" effort answered about twice as fast as
  * the model default with the same correctness in our screenshot benchmarks.
@@ -55,6 +58,7 @@ const FRAME_MIME_TYPE = "image/jpeg";
 const MAX_CAPTURED_FRAMES = 6;
 const TOO_MANY_CAPTURES_MESSAGE = `Up to ${MAX_CAPTURED_FRAMES} screens. Analyze or discard them first.`;
 const NOTHING_CAPTURED_MESSAGE = "No saved screens yet. Tap Capture first.";
+const SAVED_TASK_NOT_FOUND_MESSAGE = "No saved task with that id.";
 const NO_SHARED_SCREEN_MESSAGE =
   "No shared screen yet. On the Mac, click IH → Share to phone.";
 const ANSWER_REPLACED_MESSAGE =
@@ -96,6 +100,13 @@ let aiSettings = loadSettings(SETTINGS_PATH, DEFAULT_AI_SETTINGS);
 let latestFrame = null;
 /** Frames saved with the phone's Capture button, oldest first: the pieces of one long question. */
 let capturedFrames = [];
+/**
+ * The screens the live analysis was made from, so Save can keep them with it. Set in the same step that makes an
+ * analysis live (and Improve keeps the analysis id), so it always belongs to latestAnalysis.
+ */
+let liveScreens = { mimeType: FRAME_MIME_TYPE, images: [] };
+/** The last explanation of the live analysis, so Save can keep it; an Improve or a new analysis makes it stale. */
+let liveExplanation = { analysisId: null, text: "" };
 
 /** Sharing the screen and uploading screenshots are for this Mac only; phones on the Wi-Fi just watch and ask. */
 function requireThisMac(req, res, next) {
@@ -315,12 +326,14 @@ async function analyzeImages(mimeType, images, prompt) {
   const outputText = await streamAnswerText(
     modelRequest(SYSTEM_PROMPT, [{ type: "input_text", text: prompt }, ...imageParts], ANALYZE_SCHEMA_NAME),
   );
-  commitAnalysis({
+  const analysis = {
     id: crypto.randomUUID(),
     createdAt: new Date().toISOString(),
     ...normalizeAnalysisShape(parseModelOutput(outputText)),
-  });
-  return latestAnalysis;
+  };
+  liveScreens = { mimeType, images };
+  commitAnalysis(analysis);
+  return analysis;
 }
 
 app.post(
@@ -435,6 +448,8 @@ app.post(
     };
     // Only replace the live view if no newer analysis arrived meanwhile.
     if (latestAnalysis.id === current.id) {
+      // The explanation described the code before this Improve.
+      liveExplanation = { analysisId: null, text: "" };
       commitAnalysis(committed);
     }
     return res.json(committed);
@@ -500,9 +515,58 @@ app.post(
     if (!explanation) {
       return res.status(502).json({ error: "The model returned an empty explanation. Try again." });
     }
+    liveExplanation = { analysisId: current.id, text: explanation };
     return res.json({ id: current.id, explanation });
   }),
 );
+
+/**
+ * The phone's Save button: keeps the live analysis with the screens it was made from and its explanation, if any.
+ * Saving the same answer again (after Improve or Explain) updates that saved task.
+ */
+app.post(
+  "/api/saved",
+  express.json(),
+  jsonRoute("Failed to save the task.", async (req, res) => {
+    const current = analysisToWorkOn(req, res, "save");
+    if (!current) {
+      return;
+    }
+    const screens = liveScreens.images.map((bytes) => ({ mimeType: liveScreens.mimeType, bytes }));
+    const explanation = liveExplanation.analysisId === current.id ? liveExplanation.text : "";
+    const task = { id: current.id, createdAt: current.createdAt, ...pickAnalysisFields(current), explanation };
+    const { updated } = saveTask(SAVED_TASKS_DIR, task, screens);
+    res.json({ id: current.id, updated });
+  }),
+);
+
+// Browsing and deleting saved tasks is for the Mac app's History only; phones on the Wi-Fi can only save.
+app.get("/api/saved", requireThisMac, (_req, res) => {
+  res.json({ tasks: listTasks(SAVED_TASKS_DIR) });
+});
+
+app.get("/api/saved/:id", requireThisMac, (req, res) => {
+  const task = readTask(SAVED_TASKS_DIR, req.params.id);
+  if (!task) {
+    return res.status(404).json({ error: SAVED_TASK_NOT_FOUND_MESSAGE });
+  }
+  return res.json(task);
+});
+
+app.get("/api/saved/:id/screens/:number", requireThisMac, (req, res) => {
+  const screen = screenFile(SAVED_TASKS_DIR, req.params.id, Number(req.params.number));
+  if (!screen) {
+    return res.status(404).json({ error: SAVED_TASK_NOT_FOUND_MESSAGE });
+  }
+  return res.type(screen.mimeType).sendFile(screen.path);
+});
+
+app.delete("/api/saved/:id", requireThisMac, (req, res) => {
+  if (!deleteTask(SAVED_TASKS_DIR, req.params.id)) {
+    return res.status(404).json({ error: SAVED_TASK_NOT_FOUND_MESSAGE });
+  }
+  return res.status(204).end();
+});
 
 // Turn upload errors (oversized / non-image screenshot, oversized frame) into JSON instead of Express's HTML pages.
 app.use((error, _req, res, next) => {

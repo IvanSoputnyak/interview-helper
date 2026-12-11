@@ -837,3 +837,197 @@ test("a viewer that connects is told how many screens are saved", async () => {
   const countEvent = packets.find((packet) => packet.startsWith('42["captures:update"'));
   assert.equal(JSON.parse(countEvent.slice(2))[1].count, 2);
 });
+
+// Saved tasks: the phone's Save button keeps the live answer with its screens; the Mac app's History reads them.
+const saveTask = (payload) => postJSON("/api/saved", payload);
+const savedTasksDir = () => process.env.SAVED_TASKS_DIR;
+
+async function getJSON(route) {
+  const response = await fetch(`${baseUrl}${route}`);
+  return { status: response.status, body: await response.json() };
+}
+
+/** Analyzes `frame` with Capture & analyze, so it is the live answer with one screen. */
+async function analyzeOneScreen(frame, fields = {}) {
+  await shareFrame(frame);
+  replyWith(ANALYZE, analysisJSON({ question: "Saved question", summary: "Saved summary", ...fields }));
+  return (await analyzeScreen()).body;
+}
+
+test("save with no live answer answers 400 that says there is nothing to save", async () => {
+  await postJSON("/api/clear");
+  const { status, body } = await saveTask();
+  assert.deepEqual([status, body.error], [400, "No analysis to save yet."]);
+});
+
+test("save of an answer that is no longer the live one answers 409", async () => {
+  const older = await analyzeOneScreen(Buffer.from([0xff, 0xd8, 0x50]));
+  await analyzeOneScreen(Buffer.from([0xff, 0xd8, 0x51]));
+  const { status } = await saveTask({ id: older.id });
+  assert.equal(status, 409);
+});
+
+test("save answers the saved task's id", async () => {
+  const live = await analyzeOneScreen(Buffer.from([0xff, 0xd8, 0x52]));
+  const { body } = await saveTask({ id: live.id });
+  assert.equal(body.id, live.id);
+});
+
+test("a saved task keeps the answer's fields", async () => {
+  const live = await analyzeOneScreen(Buffer.from([0xff, 0xd8, 0x53]), { codeSnippet: "return 7" });
+  await saveTask({ id: live.id });
+  const { body } = await getJSON(`/api/saved/${live.id}`);
+  assert.deepEqual([body.question, body.summary, body.codeSnippet], ["Saved question", "Saved summary", "return 7"]);
+});
+
+test("a saved task keeps the screen the AI saw", async () => {
+  const frame = Buffer.from([0xff, 0xd8, 0x54]);
+  const live = await analyzeOneScreen(frame);
+  await saveTask({ id: live.id });
+  const response = await fetch(`${baseUrl}/api/saved/${live.id}/screens/1`);
+  assert.deepEqual(Buffer.from(await response.arrayBuffer()), frame);
+});
+
+test("a saved screen is served as a JPEG", async () => {
+  const live = await analyzeOneScreen(Buffer.from([0xff, 0xd8, 0x55]));
+  await saveTask({ id: live.id });
+  const response = await fetch(`${baseUrl}/api/saved/${live.id}/screens/1`);
+  assert.equal(response.headers.get("content-type"), "image/jpeg");
+});
+
+test("a task analyzed from saved screens keeps all of them in order", async () => {
+  await discardCaptures();
+  const frames = [Buffer.from([0xff, 0xd8, 0x56]), Buffer.from([0xff, 0xd8, 0x57])];
+  for (const frame of frames) {
+    await captureFrame(frame);
+  }
+  replyWith(ANALYZE, analysisJSON({ question: "Long" }));
+  const live = (await analyzeCaptures()).body;
+  await saveTask({ id: live.id });
+  const second = await fetch(`${baseUrl}/api/saved/${live.id}/screens/2`);
+  assert.deepEqual(Buffer.from(await second.arrayBuffer()), frames[1]);
+});
+
+test("a screenshot uploaded by the Mac app is saved as a PNG when it is one", async () => {
+  replyWith(ANALYZE, analysisJSON({ question: "From the Mac" }));
+  const live = (await analyze()).body;
+  await saveTask({ id: live.id });
+  const response = await fetch(`${baseUrl}/api/saved/${live.id}/screens/1`);
+  assert.equal(response.headers.get("content-type"), "image/png");
+});
+
+test("a saved task keeps the explanation shown for it", async () => {
+  const live = await analyzeOneScreen(Buffer.from([0xff, 0xd8, 0x58]));
+  replyWith(EXPLAIN, "Idea: remember numbers.");
+  await explain();
+  await saveTask({ id: live.id });
+  assert.equal((await getJSON(`/api/saved/${live.id}`)).body.explanation, "Idea: remember numbers.");
+});
+
+test("a task saved before Explain has an empty explanation", async () => {
+  const live = await analyzeOneScreen(Buffer.from([0xff, 0xd8, 0x59]));
+  await saveTask({ id: live.id });
+  assert.equal((await getJSON(`/api/saved/${live.id}`)).body.explanation, "");
+});
+
+test("an explanation of an earlier answer is not saved with a newer one", async () => {
+  await analyzeOneScreen(Buffer.from([0xff, 0xd8, 0x5a]));
+  replyWith(EXPLAIN, "Idea: about the old answer.");
+  await explain();
+  const newer = await analyzeOneScreen(Buffer.from([0xff, 0xd8, 0x5b]));
+  await saveTask({ id: newer.id });
+  assert.equal((await getJSON(`/api/saved/${newer.id}`)).body.explanation, "");
+});
+
+test("an explanation of the code before Improve is not saved with the improved code", async () => {
+  const live = await analyzeOneScreen(Buffer.from([0xff, 0xd8, 0x5c]));
+  replyWith(EXPLAIN, "Idea: about the code before Improve.");
+  await explain();
+  replyWith(IMPROVE, analysisJSON({ question: "Saved question", codeSnippet: "better" }));
+  await improve();
+  await saveTask({ id: live.id });
+  assert.equal((await getJSON(`/api/saved/${live.id}`)).body.explanation, "");
+});
+
+test("saving again after Improve updates the saved task with the improved code", async () => {
+  const live = await analyzeOneScreen(Buffer.from([0xff, 0xd8, 0x5d]));
+  await saveTask({ id: live.id });
+  replyWith(IMPROVE, analysisJSON({ question: "Saved question", codeSnippet: "improved code" }));
+  await improve();
+  await saveTask({ id: live.id });
+  assert.equal((await getJSON(`/api/saved/${live.id}`)).body.codeSnippet, "improved code");
+});
+
+test("saving again says the saved copy was updated", async () => {
+  const live = await analyzeOneScreen(Buffer.from([0xff, 0xd8, 0x5e]));
+  await saveTask({ id: live.id });
+  const { body } = await saveTask({ id: live.id });
+  assert.equal(body.updated, true);
+});
+
+test("the list of saved tasks shows the newest first", async () => {
+  const first = await analyzeOneScreen(Buffer.from([0xff, 0xd8, 0x5f]));
+  await saveTask({ id: first.id });
+  const second = await analyzeOneScreen(Buffer.from([0xff, 0xd8, 0x60]));
+  await saveTask({ id: second.id });
+  const { body } = await getJSON("/api/saved");
+  assert.deepEqual(body.tasks.slice(0, 2).map((entry) => entry.id), [second.id, first.id]);
+});
+
+test("an unknown saved task answers 404", async () => {
+  const { status } = await getJSON("/api/saved/0b6f9a52-3c1e-4d2b-9f4a-1e2d3c4b5a69");
+  assert.equal(status, 404);
+});
+
+test("a path-like saved task id answers 404", async () => {
+  const { status } = await getJSON("/api/saved/..%2F..%2Fpackage.json");
+  assert.equal(status, 404);
+});
+
+test("a screen number past the last one answers 404", async () => {
+  const live = await analyzeOneScreen(Buffer.from([0xff, 0xd8, 0x61]));
+  await saveTask({ id: live.id });
+  const response = await fetch(`${baseUrl}/api/saved/${live.id}/screens/2`);
+  assert.equal(response.status, 404);
+});
+
+test("a screen number that is not a number answers 404", async () => {
+  const live = await analyzeOneScreen(Buffer.from([0xff, 0xd8, 0x62]));
+  await saveTask({ id: live.id });
+  const response = await fetch(`${baseUrl}/api/saved/${live.id}/screens/first`);
+  assert.equal(response.status, 404);
+});
+
+test("deleting a saved task answers 204", async () => {
+  const live = await analyzeOneScreen(Buffer.from([0xff, 0xd8, 0x63]));
+  await saveTask({ id: live.id });
+  const response = await fetch(`${baseUrl}/api/saved/${live.id}`, { method: "DELETE" });
+  assert.equal(response.status, 204);
+});
+
+test("a deleted saved task is gone", async () => {
+  const live = await analyzeOneScreen(Buffer.from([0xff, 0xd8, 0x64]));
+  await saveTask({ id: live.id });
+  await fetch(`${baseUrl}/api/saved/${live.id}`, { method: "DELETE" });
+  assert.equal((await getJSON(`/api/saved/${live.id}`)).status, 404);
+});
+
+test("deleting an unknown saved task answers 404", async () => {
+  const response = await fetch(`${baseUrl}/api/saved/0b6f9a52-3c1e-4d2b-9f4a-1e2d3c4b5a69`, { method: "DELETE" });
+  assert.equal(response.status, 404);
+});
+
+test("save answers JSON 500 when the saved-tasks folder cannot be written", async (t) => {
+  const live = await analyzeOneScreen(Buffer.from([0xff, 0xd8, 0x65]));
+  require("fs").mkdirSync(savedTasksDir(), { recursive: true });
+  require("fs").chmodSync(savedTasksDir(), 0o500);
+  t.after(() => require("fs").chmodSync(savedTasksDir(), 0o700));
+  const { status, body } = await saveTask({ id: live.id });
+  assert.deepEqual([status, body.error], [500, "Failed to save the task."]);
+});
+
+test("saved tasks are written to the saved-tasks folder", async () => {
+  const live = await analyzeOneScreen(Buffer.from([0xff, 0xd8, 0x66]));
+  await saveTask({ id: live.id });
+  assert.ok(require("fs").existsSync(require("path").join(savedTasksDir(), live.id, "task.json")));
+});

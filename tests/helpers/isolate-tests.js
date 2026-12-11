@@ -1,6 +1,7 @@
 // Preloaded into every Node test file (see "test:node" in package.json). Tests use the fake OpenAI server in
 // server-openai.test.js, never the real API, so running them can never spend the OPENAI_API_KEY in .env; and
-// they use a throwaway settings file, so they never read or overwrite the model chosen in the Mac app.
+// they use a throwaway settings file and saved-tasks folder, so they never read or overwrite the model chosen in the
+// Mac app or the tasks saved from the phone.
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
@@ -15,6 +16,8 @@ delete process.env.OPENAI_BASE_URL;
 
 const settingsDir = fs.mkdtempSync(path.join(os.tmpdir(), "ih-test-settings-"));
 process.env.SETTINGS_PATH = path.join(settingsDir, "settings.json");
+// Saved tasks go here too (a space and a non-ASCII letter in the path on purpose), never into the real data/saved.
+process.env.SAVED_TASKS_DIR = path.join(settingsDir, "saved tasks ü");
 process.on("exit", () => fs.rmSync(settingsDir, { recursive: true, force: true }));
 
 // Second line of defence for a test that sets a key but forgets OPENAI_BASE_URL. The OpenAI SDK takes

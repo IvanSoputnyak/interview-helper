@@ -1,9 +1,10 @@
 import AppKit
 import InterviewHelperCore
+import os
 
 /// Renders `ResultsViewState` (which holds the rules) and runs the model requests it allows.
 @MainActor
-final class ResultsWindowController: NSWindowController, NSWindowDelegate {
+final class ResultsWindowController: NSWindowController, NSWindowDelegate, NSTextViewDelegate {
     private enum ScrollTarget {
         case top
         case explanation
@@ -16,6 +17,11 @@ final class ResultsWindowController: NSWindowController, NSWindowDelegate {
     private let explainButton = NSButton(title: "Explain simply", target: nil, action: nil)
     private let improveButton = NSButton(title: "Improve", target: nil, action: nil)
     private var state = ResultsViewState()
+    private static let log = Logger(subsystem: KeychainStore.service, category: "History")
+    /// Bumped whenever History shows something new, so a slow reply for an earlier page is dropped.
+    private var historyGeneration = 0
+    private let textFont = NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)
+    private let headingFont = NSFont.monospacedSystemFont(ofSize: 13, weight: .bold)
 
     init() {
         let window = NSWindow(
@@ -53,21 +59,158 @@ final class ResultsWindowController: NSWindowController, NSWindowDelegate {
         }
     }
 
+    /// Saved tasks from the server (each opens its detail), then the Mac's own recent captures.
     @objc func showHistory() {
-        let rows = QAStore.list()
-        if rows.isEmpty {
-            textView.string = "No saved Q&A yet.\n\nCapture with ⌥⇧S from the menu bar."
-        } else {
-            // Every kept row: QAStore.list() is already capped at the History size setting.
-            let saved = rows.enumerated().map { index, row in
-                "\(index + 1). Q: \(row.q)\nA: \(row.a)"
-            }.joined(separator: "\n\n———\n\n")
-            textView.string = "Saved Q&A\n\n\(saved)"
-        }
         // "Show results" returns to the latest analysis.
         state.showHistory()
         updateButtons()
         bringToFront()
+        showSavedTaskList()
+    }
+
+    private func showSavedTaskList() {
+        let page = startHistoryPage()
+        renderHistory(HistoryPage.lines(saved: .loading, recent: QAStore.list()))
+        Task { @MainActor in
+            let saved = await loadSavedTaskList()
+            guard isCurrentHistoryPage(page) else { return }
+            renderHistory(HistoryPage.lines(saved: saved, recent: QAStore.list()))
+        }
+    }
+
+    private func loadSavedTaskList() async -> SavedTasksState {
+        do {
+            let (data, response) = try await URLSession.shared.data(for: SavedTasks.listRequest())
+            return .loaded(try SavedTasks.parseList(data, response: response))
+        } catch where LocalServer.isNotRunning(error) {
+            return .serverNotRunning
+        } catch {
+            return .failed(error.localizedDescription)
+        }
+    }
+
+    private func showSavedTask(id: String) {
+        let page = startHistoryPage()
+        renderHistory(HistoryPage.detailLoadingLines())
+        Task { @MainActor in
+            do {
+                let (data, response) = try await URLSession.shared.data(for: SavedTasks.taskRequest(id: id))
+                let task = try SavedTasks.parseTask(data, response: response)
+                let screens = await loadScreens(of: task)
+                guard isCurrentHistoryPage(page) else { return }
+                renderHistory(HistoryPage.detailLines(task), screens: screens)
+            } catch {
+                guard isCurrentHistoryPage(page) else { return }
+                NSAlert.show(title: "Could not open the saved task", message: error.localizedDescription)
+                showSavedTaskList()
+            }
+        }
+    }
+
+    /// The task's screenshots by number (1-based). A screen that cannot be loaded is left out, so the rest of the
+    /// task still opens; the page shows "(Screen n could not be shown.)" in its place.
+    private func loadScreens(of task: SavedTask) async -> [Int: NSImage] {
+        var images: [Int: NSImage] = [:]
+        for number in task.screens.indices.map({ $0 + 1 }) {
+            images[number] = await loadScreen(id: task.id, number: number)
+        }
+        return images
+    }
+
+    private func loadScreen(id: String, number: Int) async -> NSImage? {
+        do {
+            let (data, response) = try await URLSession.shared.data(for: SavedTasks.screenRequest(id: id, number: number))
+            return NSImage(data: try SavedTasks.parseScreen(data, response: response))
+        } catch {
+            Self.log.error("Saved screen \(number, privacy: .public) of \(id, privacy: .public) could not be loaded: \(error.localizedDescription, privacy: .public)")
+            return nil
+        }
+    }
+
+    private func deleteSavedTask(id: String) {
+        let confirmed = NSAlert.show(
+            title: "Delete this saved task?",
+            message: "Its screenshots and answer are removed from this Mac.",
+            buttons: ["Delete", "Cancel"]
+        )
+        guard confirmed else { return }
+        Task { @MainActor in
+            do {
+                let (data, response) = try await URLSession.shared.data(for: SavedTasks.deleteRequest(id: id))
+                try SavedTasks.parseDelete(data, response: response)
+            } catch {
+                NSAlert.show(title: "Could not delete the saved task", message: error.localizedDescription)
+            }
+            guard state.isShowingHistory else { return }
+            showSavedTaskList()
+        }
+    }
+
+    /// Links in the History text: open a saved task, go back to the list, or delete.
+    func textView(_ textView: NSTextView, clickedOnLink link: Any, at charIndex: Int) -> Bool {
+        guard let url = link as? URL, let target = HistoryLink(url: url) else { return false }
+        switch target {
+        case .open(let id):
+            showSavedTask(id: id)
+        case .back:
+            showSavedTaskList()
+        case .delete(let id):
+            deleteSavedTask(id: id)
+        }
+        return true
+    }
+
+    private func startHistoryPage() -> Int {
+        historyGeneration += 1
+        return historyGeneration
+    }
+
+    /// Still on that page: nothing newer was shown in History, and the window did not switch to an analysis.
+    private func isCurrentHistoryPage(_ page: Int) -> Bool {
+        page == historyGeneration && state.isShowingHistory
+    }
+
+    private func renderHistory(_ lines: [HistoryLine], screens: [Int: NSImage] = [:]) {
+        let text = NSMutableAttributedString()
+        for line in lines {
+            text.append(attributedLine(line, screens: screens))
+            text.append(NSAttributedString(string: "\n\n", attributes: baseAttributes))
+        }
+        textView.textStorage?.setAttributedString(text)
+        // Plain analysis text set later must not inherit a link or bold font from the last History line.
+        textView.typingAttributes = baseAttributes
+        textView.scrollToBeginningOfDocument(nil)
+    }
+
+    private var baseAttributes: [NSAttributedString.Key: Any] {
+        [.font: textFont, .foregroundColor: NSColor.textColor]
+    }
+
+    private func attributedLine(_ line: HistoryLine, screens: [Int: NSImage]) -> NSAttributedString {
+        switch line {
+        case .heading(let title):
+            return NSAttributedString(string: title, attributes: [.font: headingFont, .foregroundColor: NSColor.textColor])
+        case .text(let body):
+            return NSAttributedString(string: body, attributes: baseAttributes)
+        case .link(let label, let target):
+            return NSAttributedString(string: label, attributes: [.font: textFont, .link: target.url])
+        case .screen(let number):
+            guard let image = screens[number] else {
+                return NSAttributedString(string: "(Screen \(number) could not be shown.)", attributes: baseAttributes)
+            }
+            return NSAttributedString(attachment: fittedAttachment(image))
+        }
+    }
+
+    /// The screenshot scaled down to the text width (never up), keeping its proportions.
+    private func fittedAttachment(_ image: NSImage) -> NSTextAttachment {
+        let insets = textView.textContainerInset.width * 2 + (textView.textContainer?.lineFragmentPadding ?? 0) * 2
+        let availableWidth = max(textView.bounds.width - insets, 1)
+        let scale = min(1, availableWidth / max(image.size.width, 1))
+        let attachment = NSTextAttachment()
+        attachment.image = image
+        attachment.bounds = CGRect(x: 0, y: 0, width: image.size.width * scale, height: image.size.height * scale)
+        return attachment
     }
 
     @objc private func toggleSolution() {
@@ -166,7 +309,8 @@ final class ResultsWindowController: NSWindowController, NSWindowDelegate {
         scrollView.translatesAutoresizingMaskIntoConstraints = false
         textView.isEditable = false
         textView.isSelectable = true
-        textView.font = NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)
+        textView.font = textFont
+        textView.delegate = self
         textView.textContainerInset = NSSize(width: 10, height: 10)
 
         let actions: [(NSButton, Selector)] = [

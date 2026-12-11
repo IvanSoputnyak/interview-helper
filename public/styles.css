@@ -258,6 +258,10 @@ input[type="text"] {
 
 .button-row button {
   flex: 1;
+  /* Four buttons (Explain, Improve, Save, Clear) must fit a 390px-wide phone without spilling past the edge. */
+  min-width: 0;
+  padding-left: 6px;
+  padding-right: 6px;
 }
 
 /* "Analyze 3 screens" is the main action of its row: give it room to stay on one line next to Discard. */

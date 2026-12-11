@@ -18,6 +18,7 @@ const analyzeCapturesBtn = document.getElementById("analyzeCapturesBtn");
 const discardCapturesBtn = document.getElementById("discardCapturesBtn");
 const improveBtn = document.getElementById("improveBtn");
 const clearBtn = document.getElementById("clearBtn");
+const saveBtn = document.getElementById("saveBtn");
 const explainBtn = document.getElementById("explainBtn");
 const actionStatusEl = document.getElementById("actionStatus");
 const explainedCardEl = document.getElementById("explainedCard");
@@ -31,6 +32,8 @@ const RECONNECT_AFTER_HIDDEN_MS = 5000;
 /** Languages interview problems are written in; auto-detection only picks among these, so short snippets guess better. */
 const CODE_LANGUAGES = ["python", "javascript", "typescript", "java", "cpp", "c", "csharp", "go", "kotlin", "swift", "ruby", "rust", "scala", "php", "sql"];
 const SHARING_STOPPED_TEXT = "Sharing stopped on the Mac. Click IH → Share to phone there to see the screen again.";
+/** Save while a new answer is still being written would keep the previous answer, not the one on screen. */
+const ANSWER_NOT_FINISHED_TEXT = "Wait for the answer to finish, then Save.";
 let shownAnalysisId = null;
 let liveFrameUrl = null;
 let lastFrameAt = null;
@@ -294,6 +297,22 @@ function discardCaptures() {
   });
 }
 
+/** Keeps the answer on screen (with its screens and explanation) on the Mac; saving again updates that copy. */
+function saveAnswer() {
+  if (!shownAnalysisId) {
+    actionStatusEl.textContent = ANSWER_NOT_FINISHED_TEXT;
+    return;
+  }
+  const action = {
+    button: saveBtn,
+    statusEl: actionStatusEl,
+    busyText: "Saving…",
+    route: "/api/saved",
+    body: { id: shownAnalysisId },
+  };
+  return runAction(action, (payload) => (payload.updated ? "Saved copy updated." : "Saved."));
+}
+
 /** Removes the answer on every phone (the server pushes the empty state to the others over the socket). */
 function clearAnswer() {
   const action = { button: clearBtn, statusEl: actionStatusEl, busyText: "Clearing…", route: "/api/clear" };
@@ -343,6 +362,7 @@ function connect() {
   improveBtn.addEventListener("click", improveSolution);
   explainBtn.addEventListener("click", explainSolution);
   clearBtn.addEventListener("click", clearAnswer);
+  saveBtn.addEventListener("click", saveAnswer);
 }
 
 connect();

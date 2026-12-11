@@ -136,13 +136,19 @@ public enum LocalServer {
 
     /// The JSON object of a 2xx reply; any other status becomes `ServerError.http` with the server's message.
     private static func successJSON(_ data: Data, response: URLResponse) throws -> [String: Any] {
-        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-        let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
-        guard (200..<300).contains(status) else {
-            let message = json?["error"] as? String ?? "Server error \(status)."
-            throw ServerError.http(status, message)
+        try requireSuccess(data, response: response)
+        guard let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
+            throw ServerError.invalidResponse
         }
-        guard let json else { throw ServerError.invalidResponse }
         return json
+    }
+
+    /// Throws `ServerError.http` with the server's JSON `error` message unless the reply is 2xx.
+    static func requireSuccess(_ data: Data, response: URLResponse) throws {
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        guard (200..<300).contains(status) else {
+            let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+            throw ServerError.http(status, json?["error"] as? String ?? "Server error \(status).")
+        }
     }
 }

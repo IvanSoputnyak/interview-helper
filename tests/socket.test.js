@@ -208,3 +208,27 @@ test("analyzing saved screens without an API key answers 400 that says the key i
 test("a phone on the network can discard the saved screens", NEEDS_LAN, async () => {
   assert.equal((await fetch(`${phoneUrl}/api/captures/discard`, { method: "POST" })).status, 200);
 });
+
+// Saving is for every phone; browsing and deleting saved tasks is for this Mac only.
+const SAVED_TASK_ID = "0b6f9a52-3c1e-4d2b-9f4a-1e2d3c4b5a69";
+
+test("a phone on the network can reach Save (400 here only because nothing was analyzed)", NEEDS_LAN, async () => {
+  const response = await fetch(`${phoneUrl}/api/saved`, { method: "POST" });
+  assert.equal(response.status, 400);
+});
+
+test("another device cannot list saved tasks", NEEDS_LAN, async () => {
+  assert.equal((await fetch(`${phoneUrl}/api/saved`)).status, 403);
+});
+
+test("another device cannot open a saved task", NEEDS_LAN, async () => {
+  assert.equal((await fetch(`${phoneUrl}/api/saved/${SAVED_TASK_ID}`)).status, 403);
+});
+
+test("another device cannot see a saved screen", NEEDS_LAN, async () => {
+  assert.equal((await fetch(`${phoneUrl}/api/saved/${SAVED_TASK_ID}/screens/1`)).status, 403);
+});
+
+test("another device cannot delete a saved task", NEEDS_LAN, async () => {
+  assert.equal((await fetch(`${phoneUrl}/api/saved/${SAVED_TASK_ID}`, { method: "DELETE" })).status, 403);
+});
