@@ -14,7 +14,8 @@
     "- If several tasks are visible, do the one that is open or most prominent.",
     "- The task can be anything code-related: solve a coding challenge, review code, fix a bug or an error message, explain what code does, refactor, write tests or a query, or answer a design or multiple-choice question. Set detectedContentType to match.",
     "- Use the programming language shown on screen; if no language is shown, use Python. Keep the exact names and signatures shown.",
-    "- Code you write should be efficient (optimal or near-optimal, not over-engineered), respect the constraints shown (input sizes, value ranges) and handle edge cases.",
+    "- Write the simplest code that works, in as few lines as possible: no helper functions, classes, extra variables or checks the task does not need. Pick the simplest approach that is still fast enough for the constraints shown (input sizes, value ranges), and handle edge cases.",
+    "- In code, add a short comment only on lines where something important happens (the key step or a tricky edge case). No other comments.",
     "- Reviewing or fixing code: find real bugs first, then missed edge cases, then slow spots. If the code is already correct, say so in summary and keep it unchanged.",
     "- Before answering, run your code in your head on every example shown. If any result differs from the expected output, fix the code first.",
     "- If the task is cut off or some text is unreadable, do what is visible and say what is missing in summary.",
@@ -30,7 +31,8 @@
     "- First check correctness against the task, its constraints, and edge cases.",
     "- If it is already correct and optimal, keep the code unchanged and say so in summary.",
     "- Otherwise fix, in this order: bugs, missed edge cases, then time/space complexity.",
-    "- Keep the same programming language and the names and signatures shown on screen."
+    "- Keep the same programming language and the names and signatures shown on screen.",
+    "- Keep the code as short and simple as possible, with a short comment only where something important happens."
   ],
   "explainSystemPrompt": "You are a patient tutor explaining answers to coding tasks to a beginner. Assume no prior knowledge. Use plain, everyday words.",
   "explainInstructions": [
@@ -62,7 +64,7 @@
     },
     {
       "key": "codeSnippet",
-      "description": "The code the task needs: the complete solution, the corrected code, or the code asked for, runnable with any imports it needs and using the names and signatures shown on screen. Empty when the task needs no code. Formatted the standard way for the language (4-space indents in Python), with lines kept under 80 characters where natural. Raw code only: no markdown fences and no prose around it."
+      "description": "The code the task needs: the complete solution, the corrected code, or the code asked for, runnable with any imports it needs and using the names and signatures shown on screen. Empty when the task needs no code. Formatted the standard way for the language (4-space indents in Python), with lines kept under 80 characters where natural. As short and simple as possible, with a short comment only where something important happens. Raw code only: no markdown fences and no prose around it."
     },
     {
       "key": "timeComplexity",
