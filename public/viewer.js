@@ -15,6 +15,9 @@ const analyzeStatusEl = document.getElementById("analyzeStatus");
 const captureBtn = document.getElementById("captureBtn");
 const capturesRowEl = document.getElementById("capturesRow");
 const analyzeCapturesBtn = document.getElementById("analyzeCapturesBtn");
+const designCheckBtn = document.getElementById("designCheckBtn");
+const designCapturesBtn = document.getElementById("designCapturesBtn");
+const designSectionsEl = document.getElementById("designSections");
 const discardCapturesBtn = document.getElementById("discardCapturesBtn");
 const improveBtn = document.getElementById("improveBtn");
 const clearBtn = document.getElementById("clearBtn");
@@ -34,7 +37,13 @@ const CODE_LANGUAGES = ["python", "javascript", "typescript", "java", "cpp", "c"
 const SHARING_STOPPED_TEXT = "Sharing stopped on the Mac. Click IH → Share to phone there to see the screen again.";
 /** Save while a new answer is still being written would keep the previous answer, not the one on screen. */
 const ANSWER_NOT_FINISHED_TEXT = "Wait for the answer to finish, then Save.";
+const WRITING_ANSWER_TEXT = "Writing the answer…";
+/** Status lines of the Improve button: it improves code and stress-tests a design. */
+const IMPROVE_TEXTS = { busy: "Improving…", done: "Improved.", replaced: "Improved (a newer capture is shown)." };
+const STRESS_TEST_TEXTS = { busy: "Stress testing…", done: "Stress tested.", replaced: "Stress tested (a newer capture is shown)." };
 let shownAnalysisId = null;
+/** Kind of the answer on screen ("coding" or "design"), so Improve says what it does to it. */
+let shownAnalysisKind = null;
 /** The saved version ({ id, createdAt }) this phone is waiting to hear the explanation of, or null. */
 let awaitedSavedVersion = null;
 let liveFrameUrl = null;
@@ -85,14 +94,74 @@ function complexityLine({ timeComplexity, spaceComplexity }) {
     .join("\n");
 }
 
+function isDesignAnswer(answer) {
+  return answer.kind === DesignFormat.DESIGN_KIND;
+}
+
+/** A design answer shows its own sections; a coding answer the summary, code and time/memory. */
+function showAnswerParts(isDesign) {
+  designSectionsEl.hidden = !isDesign;
+  summaryEl.hidden = isDesign;
+  if (isDesign) {
+    codeBlockEl.hidden = true;
+    complexityEl.hidden = true;
+    approachEl.hidden = true;
+  }
+}
+
+/** One design section: a small title over its text; Full design and follow-ups fold away like the approach. */
+function designSectionEl({ key, title, folded, text }) {
+  const sectionEl = document.createElement(folded ? "details" : "section");
+  sectionEl.className = "design-section";
+  sectionEl.dataset.key = key;
+  const titleEl = document.createElement(folded ? "summary" : "h4");
+  titleEl.textContent = title;
+  const textEl = document.createElement("div");
+  textEl.className = `result-block design-text is-${key}`;
+  textEl.textContent = text;
+  sectionEl.append(titleEl, textEl);
+  return sectionEl;
+}
+
+/**
+ * Draws the sections of a design answer (or of one still being written). A folded section the person opened stays
+ * open when the same answer is drawn again (a reconnect re-sends it).
+ */
+function renderDesignSections(answer) {
+  const answerId = answer.id || "";
+  const openKeys =
+    designSectionsEl.dataset.answerId === answerId
+      ? [...designSectionsEl.querySelectorAll("details[open]")].map((el) => el.dataset.key)
+      : [];
+  const sections = DesignFormat.designSections(answer).map(designSectionEl);
+  for (const foldedEl of sections.filter((sectionEl) => sectionEl.tagName === "DETAILS")) {
+    foldedEl.open = openKeys.includes(foldedEl.dataset.key);
+  }
+  if (sections.length === 0) {
+    const writingEl = document.createElement("div");
+    writingEl.className = "result-block design-text is-summary";
+    writingEl.textContent = WRITING_ANSWER_TEXT;
+    sections.push(writingEl);
+  }
+  designSectionsEl.dataset.answerId = answerId;
+  designSectionsEl.replaceChildren(...sections);
+}
+
 function renderAnalysis(data) {
   // The explanation belongs to one analysis; a different one hides it.
   if (data.id !== shownAnalysisId) {
     explainedCardEl.hidden = true;
   }
   shownAnalysisId = data.id || null;
+  shownAnalysisKind = data.kind || null;
   // Nothing to show before the first analysis (the server's placeholder has no id).
   answerEl.hidden = !shownAnalysisId;
+  improveBtn.textContent = DesignFormat.improveLabel(data.kind);
+  showAnswerParts(isDesignAnswer(data));
+  if (isDesignAnswer(data)) {
+    renderDesignSections(data);
+    return;
+  }
   summaryEl.textContent = data.summary || "";
   renderCode(data.codeSnippet || "");
   const complexity = complexityLine(data);
@@ -149,15 +218,21 @@ function updateLiveStatus() {
 }
 
 /**
- * The answer while the model is still writing it: the summary and code so far. The full answer replaces it when done
- * (analysis:update); until then it has no id, so Improve and Explain results for the old answer are not shown on it.
+ * The answer while the model is still writing it: the summary and code so far (for a design answer, I see, the
+ * verdict and Add next). The full answer replaces it when done (analysis:update); until then it has no id, so Improve
+ * and Explain results for the old answer are not shown on it.
  */
-function renderAnswerSoFar({ summary, codeSnippet }) {
+function renderAnswerSoFar(partial) {
   explainedCardEl.hidden = true;
   shownAnalysisId = null;
   answerEl.hidden = false;
-  summaryEl.textContent = summary || "Writing the answer…";
-  renderCode(codeSnippet || "");
+  showAnswerParts(isDesignAnswer(partial));
+  if (isDesignAnswer(partial)) {
+    renderDesignSections(partial);
+    return;
+  }
+  summaryEl.textContent = partial.summary || WRITING_ANSWER_TEXT;
+  renderCode(partial.codeSnippet || "");
   complexityEl.hidden = true;
   approachEl.hidden = true;
 }
@@ -239,15 +314,28 @@ function analyzeScreen() {
   return runAction(action, showNewAnalysis);
 }
 
+/** Checks the design on the shared screen; a design answer already shown is compared with (the server sends it). */
+function designCheckScreen() {
+  const action = {
+    button: designCheckBtn,
+    statusEl: analyzeStatusEl,
+    busyText: "Checking the design…",
+    route: "/api/design-check",
+  };
+  return runAction(action, showNewAnalysis);
+}
+
+/** Improve for code; for a design answer the same button runs a stress test. */
 function improveSolution() {
-  const action = { button: improveBtn, statusEl: actionStatusEl, busyText: "Improving…", route: "/api/improve" };
+  const texts = shownAnalysisKind === DesignFormat.DESIGN_KIND ? STRESS_TEST_TEXTS : IMPROVE_TEXTS;
+  const action = { button: improveBtn, statusEl: actionStatusEl, busyText: texts.busy, route: "/api/improve" };
   return runAction(action, (payload) => {
     // A newer capture may have replaced the one being improved; the server pushes the live view over the socket.
     if (payload.id !== shownAnalysisId) {
-      return "Improved (a newer capture is shown).";
+      return texts.replaced;
     }
     renderAnalysis(payload);
-    return "Improved.";
+    return texts.done;
   });
 }
 
@@ -268,6 +356,7 @@ function explainSolution() {
 function renderCaptureCount({ count }) {
   capturesRowEl.hidden = count === 0;
   analyzeCapturesBtn.textContent = CapturesFormat.analyzeCapturesLabel(count);
+  designCapturesBtn.textContent = CapturesFormat.designCapturesLabel(count);
 }
 
 /** Saves the shared screen as the next piece of a long question (every phone is told the new count). */
@@ -286,6 +375,17 @@ function analyzeCaptures() {
     statusEl: analyzeStatusEl,
     busyText: "Analyzing the saved screens…",
     route: "/api/analyze-captures",
+  };
+  return runAction(action, showNewAnalysis);
+}
+
+/** Checks the design on every saved screen together, as one board. */
+function designCheckCaptures() {
+  const action = {
+    button: designCapturesBtn,
+    statusEl: analyzeStatusEl,
+    busyText: "Checking the design on the saved screens…",
+    route: "/api/design-check-captures",
   };
   return runAction(action, showNewAnalysis);
 }
@@ -373,6 +473,8 @@ function connect() {
   analyzeScreenBtn.addEventListener("click", analyzeScreen);
   captureBtn.addEventListener("click", captureScreen);
   analyzeCapturesBtn.addEventListener("click", analyzeCaptures);
+  designCheckBtn.addEventListener("click", designCheckScreen);
+  designCapturesBtn.addEventListener("click", designCheckCaptures);
   discardCapturesBtn.addEventListener("click", discardCaptures);
   improveBtn.addEventListener("click", improveSolution);
   explainBtn.addEventListener("click", explainSolution);

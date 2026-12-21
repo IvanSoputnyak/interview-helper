@@ -8,19 +8,17 @@ const { Server } = require("socket.io");
 const OpenAI = require("openai");
 const {
   DEFAULT_ANALYZE_PROMPT,
-  EXPLAIN_SYSTEM_PROMPT,
-  IMPROVE_SYSTEM_PROMPT,
   MULTI_SCREEN_PROMPT,
-  SYSTEM_PROMPT,
-  analysisJsonSchema,
-  buildExplainPrompt,
-  buildImprovePrompt,
   pickAnalysisFields,
-  stripCodeFences,
   stripInlineCodeMarks,
-  withOriginalQuestionIfMissing,
-  withoutInlineCodeMarks,
 } = require("./lib/analysis-schema");
+const {
+  CODING_KIND,
+  DESIGN_KIND,
+  answerKind,
+  buildDesignCheckPrompt,
+  previousDesignCheck,
+} = require("./lib/answer-kinds");
 const {
   PHONE_HOST_NAME,
   announcePhoneHostName,
@@ -29,7 +27,6 @@ const {
   lanAddresses,
 } = require("./lib/local-network");
 const { loadSettings, saveSettings, validSettings } = require("./lib/ai-settings");
-const { streamedAnswer } = require("./lib/partial-analysis");
 const { addExplanation, deleteTask, listTasks, readTask, saveTask, screenFile } = require("./lib/saved-tasks");
 const contract = require("./shared/analysis-contract.json");
 
@@ -65,8 +62,6 @@ const NO_SHARED_SCREEN_MESSAGE =
   "No shared screen yet. On the Mac, click IH → Share to phone.";
 const ANSWER_REPLACED_MESSAGE =
   "This answer is no longer the live one (a phone cleared or replaced it, or the server was off). Capture again.";
-const ANALYZE_SCHEMA_NAME = "screen_analysis";
-const IMPROVE_SCHEMA_NAME = "screen_analysis_improved";
 const ALLOWED_IMAGE_TYPES = new Set([
   "image/png",
   "image/jpeg",
@@ -94,7 +89,12 @@ const openai = process.env.OPENAI_API_KEY
   : null;
 
 /** The state before any capture and after Clear: it has no id, so the phone hides the answer. */
-const NO_ANALYSIS = Object.freeze({ id: null, createdAt: null, ...pickAnalysisFields({ summary: "No analysis yet." }) });
+const NO_ANALYSIS = Object.freeze({
+  id: null,
+  createdAt: null,
+  kind: CODING_KIND,
+  ...pickAnalysisFields({ summary: "No analysis yet." }),
+});
 let latestAnalysis = NO_ANALYSIS;
 /** Model and reasoning effort for every request; changed by the Mac app's Settings (POST /api/settings). */
 let aiSettings = loadSettings(SETTINGS_PATH, DEFAULT_AI_SETTINGS);
@@ -120,18 +120,6 @@ function requireThisMac(req, res, next) {
   return next();
 }
 
-/** Every schema field as a string; `question` falls back to `summary` (matches ScreenAnalysis.fromParsedJSON). */
-function normalizeAnalysisShape(parsed) {
-  const fields = withoutInlineCodeMarks(pickAnalysisFields(parsed));
-  return {
-    ...fields,
-    summary: fields.summary || "No summary",
-    question: fields.question || fields.summary,
-    codeSnippet: stripCodeFences(fields.codeSnippet),
-    detectedContentType: fields.detectedContentType || "unknown",
-  };
-}
-
 /** Parse model JSON; on failure keep `fallback` fields and surface the raw text as the summary. */
 function parseModelOutput(outputText, fallback = {}) {
   try {
@@ -150,8 +138,8 @@ function commitAnalysis(analysis) {
   io.emit("analysis:update", latestAnalysis);
 }
 
-/** Responses API request; with `schemaName` the reply is the strict analysis JSON, without it plain text. */
-function modelRequest(system, content, schemaName) {
+/** Responses API request; with `format` ({ name, schema }) the reply is that strict JSON, without it plain text. */
+function modelRequest(system, content, format) {
   const request = {
     model: aiSettings.model,
     reasoning: { effort: aiSettings.reasoningEffort },
@@ -160,9 +148,9 @@ function modelRequest(system, content, schemaName) {
       { role: "user", content },
     ],
   };
-  if (schemaName) {
+  if (format) {
     request.text = {
-      format: { type: "json_schema", name: schemaName, schema: analysisJsonSchema, strict: true },
+      format: { type: "json_schema", name: format.name, schema: format.schema, strict: true },
     };
   }
   return request;
@@ -284,11 +272,11 @@ function requireScreenshot(req, res, next) {
 }
 
 /**
- * Runs `request` as a stream and returns the whole output text. While the answer is written, every viewer gets the
- * summary and code so far ("analysis:partial"), so they can start reading long before it is done. If it fails, the
- * viewers are put back on the live analysis.
+ * Runs `request` as a stream and returns the whole output text. While the answer is written, every viewer gets what
+ * `partialAnswer(textSoFar)` picks of it ("analysis:partial"; the summary and code for coding), so they can start
+ * reading long before it is done. If it fails, the viewers are put back on the live analysis.
  */
-async function streamAnswerText(request) {
+async function streamAnswerText(request, partialAnswer) {
   let text = "";
   let lastPushAt = 0;
   let lastPushed = "";
@@ -297,7 +285,7 @@ async function streamAnswerText(request) {
     if (now - lastPushAt < PARTIAL_ANSWER_INTERVAL_MS) {
       return;
     }
-    const answer = JSON.stringify(streamedAnswer(text));
+    const answer = JSON.stringify(partialAnswer(text));
     if (answer !== lastPushed) {
       lastPushAt = now;
       lastPushed = answer;
@@ -321,19 +309,25 @@ async function streamAnswerText(request) {
   }
 }
 
-/** Runs the analysis model on `images` (sent in order, after the prompt) and makes the result the live analysis. */
-async function analyzeImages(mimeType, images, prompt) {
+/**
+ * Runs the model for answer kind `kind` (coding or design) on `images` (sent in order, after the prompt) and makes the
+ * result the live analysis.
+ */
+async function analyzeImages(kind, mimeType, images, prompt) {
+  const answer = answerKind(kind);
   const imageParts = images.map((imageBytes) => ({
     type: "input_image",
     image_url: `data:${mimeType};base64,${imageBytes.toString("base64")}`,
   }));
   const outputText = await streamAnswerText(
-    modelRequest(SYSTEM_PROMPT, [{ type: "input_text", text: prompt }, ...imageParts], ANALYZE_SCHEMA_NAME),
+    modelRequest(answer.systemPrompt, [{ type: "input_text", text: prompt }, ...imageParts], answer.format),
+    answer.partialAnswer,
   );
   const analysis = {
     id: crypto.randomUUID(),
     createdAt: new Date().toISOString(),
-    ...normalizeAnalysisShape(parseModelOutput(outputText)),
+    kind,
+    ...answer.normalize(parseModelOutput(outputText)),
   };
   liveScreens = { mimeType, images };
   commitAnalysis(analysis);
@@ -347,22 +341,54 @@ app.post(
   requireScreenshot,
   requireOpenAI,
   jsonRoute("Failed to analyze screenshot.", async (req, res) => {
-    res.json(await analyzeImages(req.file.mimetype, [req.file.buffer], req.body.prompt || DEFAULT_ANALYZE_PROMPT));
+    res.json(await analyzeImages(CODING_KIND, req.file.mimetype, [req.file.buffer], req.body.prompt || DEFAULT_ANALYZE_PROMPT));
   }),
 );
+
+/** Answers with an analysis of kind `kind` of the latest frame of the screen shared by the Mac app. */
+async function analyzeSharedScreen(res, kind, prompt) {
+  // 503, not 400: right after a server restart the viewer can reconnect before the Mac's next frame
+  // arrives, so the viewer retries this (see public/request-retry.js) instead of failing at once.
+  if (!latestFrame) {
+    return res.status(503).json({ error: NO_SHARED_SCREEN_MESSAGE });
+  }
+  return res.json(await analyzeImages(kind, FRAME_MIME_TYPE, [latestFrame], prompt));
+}
+
+/**
+ * Answers with an analysis of kind `kind` of every saved screen together. On success those screens are dropped;
+ * screens saved while it ran are kept (by identity, so a Discard and new Capture meanwhile keep the new one). On
+ * failure all are kept.
+ */
+async function analyzeSavedScreens(res, kind, prompt) {
+  const framesToAnalyze = capturedFrames;
+  if (framesToAnalyze.length === 0) {
+    return res.status(400).json({ error: NOTHING_CAPTURED_MESSAGE });
+  }
+  const analysis = await analyzeImages(kind, FRAME_MIME_TYPE, framesToAnalyze, prompt);
+  setCapturedFrames(capturedFrames.filter((frame) => !framesToAnalyze.includes(frame)));
+  return res.json(analysis);
+}
+
+/** The Design check prompt; a Design check that is live now is sent along, so the answer can say what changed. */
+function designCheckPrompt(multiScreen) {
+  return buildDesignCheckPrompt({ multiScreen, previous: previousDesignCheck(latestAnalysis) });
+}
 
 /** Analyzes the latest frame of the screen shared by the Mac app. */
 app.post(
   "/api/analyze-screen",
   requireOpenAI,
-  jsonRoute("Failed to analyze the shared screen.", async (req, res) => {
-    // 503, not 400: right after a server restart the viewer can reconnect before the Mac's next frame
-    // arrives, so the viewer retries this (see public/request-retry.js) instead of failing at once.
-    if (!latestFrame) {
-      return res.status(503).json({ error: NO_SHARED_SCREEN_MESSAGE });
-    }
-    return res.json(await analyzeImages(FRAME_MIME_TYPE, [latestFrame], DEFAULT_ANALYZE_PROMPT));
-  }),
+  jsonRoute("Failed to analyze the shared screen.", (_req, res) => analyzeSharedScreen(res, CODING_KIND, DEFAULT_ANALYZE_PROMPT)),
+);
+
+/** The phone's Design check: the shared screen (a whiteboard such as draw.io, notes, the task) with the design prompt. */
+app.post(
+  "/api/design-check",
+  requireOpenAI,
+  jsonRoute("Failed to check the design on the shared screen.", (_req, res) =>
+    analyzeSharedScreen(res, DESIGN_KIND, designCheckPrompt(false)),
+  ),
 );
 
 /**
@@ -385,22 +411,20 @@ app.post("/api/capture", (_req, res) => {
   return res.json({ count: capturedFrames.length, saved: true });
 });
 
-/**
- * Analyzes every saved screen together as one question. On success those screens are dropped; screens saved while it
- * ran are kept (by identity, so a Discard and new Capture meanwhile keep the new one). On failure all are kept.
- */
+/** Analyzes every saved screen together as one question (see analyzeSavedScreens). */
 app.post(
   "/api/analyze-captures",
   requireOpenAI,
-  jsonRoute("Failed to analyze the saved screens.", async (_req, res) => {
-    const framesToAnalyze = capturedFrames;
-    if (framesToAnalyze.length === 0) {
-      return res.status(400).json({ error: NOTHING_CAPTURED_MESSAGE });
-    }
-    const analysis = await analyzeImages(FRAME_MIME_TYPE, framesToAnalyze, MULTI_SCREEN_PROMPT);
-    setCapturedFrames(capturedFrames.filter((frame) => !framesToAnalyze.includes(frame)));
-    return res.json(analysis);
-  }),
+  jsonRoute("Failed to analyze the saved screens.", (_req, res) => analyzeSavedScreens(res, CODING_KIND, MULTI_SCREEN_PROMPT)),
+);
+
+/** "Design check N screens": every saved screen together as one board, with the design prompt. */
+app.post(
+  "/api/design-check-captures",
+  requireOpenAI,
+  jsonRoute("Failed to check the design on the saved screens.", (_req, res) =>
+    analyzeSavedScreens(res, DESIGN_KIND, designCheckPrompt(true)),
+  ),
 );
 
 /** Forgets the saved screens on every viewer, to start a long question over. */
@@ -438,17 +462,20 @@ app.post(
       return;
     }
 
+    // A design answer is stress-tested with the design prompt; code is improved as before.
+    const answer = answerKind(current.kind);
     const completion = await openai.responses.create(
-      modelRequest(IMPROVE_SYSTEM_PROMPT, [
-        { type: "input_text", text: buildImprovePrompt(current) },
-      ], IMPROVE_SCHEMA_NAME),
+      modelRequest(answer.improveSystemPrompt, [
+        { type: "input_text", text: answer.improvePrompt(current) },
+      ], answer.improveFormat),
     );
 
-    const parsed = parseModelOutput(completion.output_text, pickAnalysisFields(current));
+    const parsed = parseModelOutput(completion.output_text, answer.pickFields(current));
     const committed = {
       id: current.id,
       createdAt: new Date().toISOString(),
-      ...normalizeAnalysisShape(withOriginalQuestionIfMissing(parsed, current)),
+      kind: current.kind,
+      ...answer.normalize(answer.keepFromOriginal(parsed, current)),
     };
     // Only replace the live view if no newer analysis arrived meanwhile.
     if (latestAnalysis.id === current.id) {
@@ -521,10 +548,11 @@ app.post(
   }),
 );
 
-/** The model's beginner walkthrough of `analysis` as plain text; empty when the model wrote nothing. */
+/** The model's beginner walkthrough of `analysis` (with its kind's explain prompt) as plain text; empty when none. */
 async function explanationOf(analysis) {
+  const answer = answerKind(analysis.kind);
   const completion = await openai.responses.create(
-    modelRequest(EXPLAIN_SYSTEM_PROMPT, [{ type: "input_text", text: buildExplainPrompt(analysis) }]),
+    modelRequest(answer.explainSystemPrompt, [{ type: "input_text", text: answer.explainPrompt(analysis) }]),
   );
   return stripInlineCodeMarks((completion.output_text || "").trim());
 }
@@ -582,7 +610,8 @@ app.post(
     }
     const screens = liveScreens.images.map((bytes) => ({ mimeType: liveScreens.mimeType, bytes }));
     const explanation = liveExplanation.analysisId === current.id ? liveExplanation.text : "";
-    const task = { id: current.id, createdAt: current.createdAt, ...pickAnalysisFields(current), explanation };
+    const savedFields = answerKind(current.kind).savedFields(current);
+    const task = { id: current.id, createdAt: current.createdAt, kind: current.kind, ...savedFields, explanation };
     const { updated } = saveTask(SAVED_TASKS_DIR, task, screens);
     const explaining = explanation === "";
     if (explaining) {

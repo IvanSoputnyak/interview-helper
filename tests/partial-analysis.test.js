@@ -64,3 +64,16 @@ test("the contract writes the streamed fields first, code right after the summar
   const longFieldsBefore = order.slice(0, lastStreamedIndex).filter((key) => !STREAMED_FIELDS.includes(key));
   assert.deepEqual(longFieldsBefore, ["detectedContentType"]);
 });
+
+test("streamedAnswer with a list of keys gives just those keys so far", () => {
+  const prefix = '{"seen":"Client → App","summary":"Good st';
+  assert.deepEqual(streamedAnswer(prefix, ["seen", "summary", "addNext"]), {
+    seen: "Client → App",
+    summary: "Good st",
+    addNext: "",
+  });
+});
+
+test("streamedAnswer without a list of keys still gives the summary and code", () => {
+  assert.deepEqual(Object.keys(streamedAnswer('{"summary":"a"}')), STREAMED_FIELDS);
+});

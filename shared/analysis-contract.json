@@ -82,5 +82,76 @@
       "key": "question",
       "description": "The task as read from the screen (problem statement, request, or error message), including constraints and examples if visible. Copy numbers and names exactly."
     }
-  ]
+  ],
+  "systemDesign": {
+    "systemPrompt": "You are a senior engineer coaching a candidate through a system design interview. You read screenshots of a whole screen: the design task, the candidate's notes, and the diagram they are drawing on a whiteboard such as draw.io, Excalidraw or Miro (boxes, arrows and their labels). Read only what is really on screen; never invent boxes, arrows or numbers you cannot see. Write for a beginner: plain everyday words, short lines, no jargon. If a technical word is needed, say what it means in a few words.",
+    "analyzePrompt": [
+      "Check the system design on this screen and say what to do next.",
+      "- Use only the design task, the candidate's notes and their diagram. Ignore browser tabs, toolbars, menus, shape panels, chat and other windows.",
+      "- Read the diagram as boxes joined by arrows, following each arrow's direction. A line without an arrowhead joins both ways.",
+      "- If the board is empty or has no diagram yet, give a starting design: addNext says which boxes to draw first.",
+      "- Judge the design for the scale and needs written in the task or notes; if none are written, assume a large public service and say so in summary.",
+      "- If text or arrows are too small or unclear to read, do what is visible and say what is unreadable in summary.",
+      "- Keep every field short. Plain text only: no markdown, no backticks, no bullets other than the formats asked for."
+    ],
+    "multiScreenNote": "These screenshots are parts of one board (task, notes and diagram), taken while scrolling or moving around it. Neighbouring screenshots may overlap: count repeated boxes, arrows and text only once. Treat them together as one picture of the whole board.",
+    "previousCheckNote": "You checked this board before; that check is below. Compare the board now with it: start summary with what changed since then (for example: Cache added.), and do not repeat advice the candidate already followed. If the board now shows a different task, ignore the previous check.",
+    "improveSystemPrompt": "You are a senior engineer stress-testing a system design from an interview. Be concise and use simple words.",
+    "improveInstructions": [
+      "Stress-test this design.",
+      "- Check what happens with 10 times the traffic, when any one box fails, when data could be lost, when users could see old data, and where requests wait longest.",
+      "- summary: what the stress test found, in one line.",
+      "- issues: one line per problem found, naming the box or arrow and the fix.",
+      "- addNext: at most 3 numbered lines, the most important changes to draw first.",
+      "- fullDesign: the design with those fixes.",
+      "- Keep seen and question as they are. Keep stillToDo and followUps unless the fixes change them.",
+      "- Plain text only: no markdown."
+    ],
+    "explainSystemPrompt": "You are a patient tutor explaining a system design to a beginner. Assume no prior knowledge. Use plain, everyday words.",
+    "explainInstructions": [
+      "Explain this design to a complete beginner in under 120 words, using exactly this layout, one item per line:",
+      "Idea: the main point of the design, in one sentence with an everyday comparison.",
+      "Example: one thing a user does, for example opening a short link.",
+      "- one short step per line, 3 to 6 steps: which box the request goes through and what that box does.",
+      "Answer: what the user gets back, and roughly how fast.",
+      "Watch out: the weakest part of this design.",
+      "Say what any technical word means in a few plain words. Plain text only: no markdown, no code fences, no blank lines."
+    ],
+    "contextKeys": ["question", "seen", "summary", "addNext", "issues", "stillToDo", "fullDesign"],
+    "previousCheckKeys": ["seen", "summary", "addNext", "issues"],
+    "fields": [
+      {
+        "key": "seen",
+        "description": "What you read on the board. One line per path in the diagram, boxes joined by \" → \" in arrow direction, using the box labels as written (for example: Client → Load balancer → App → DB). Then one line starting \"Notes: \" with the requirements or numbers written on screen, if any. \"Empty board\" when nothing is drawn."
+      },
+      {
+        "key": "summary",
+        "description": "One line in plain words: the verdict on the design so far (for example: Good start; one database is a single point of failure). For an empty board, the core idea of a good design."
+      },
+      {
+        "key": "addNext",
+        "description": "At most 3 numbered lines (1. 2. 3.), most important first: exactly what to draw or write next, naming the box, where it goes (between which boxes) and which arrows, or which note to write."
+      },
+      {
+        "key": "issues",
+        "description": "Real problems in what is drawn, one per line, naming the box or arrow: single points of failure, parts missing for the stated scale, a data store that does not fit, arrows that point the wrong way. Empty when nothing is wrong or nothing is drawn."
+      },
+      {
+        "key": "stillToDo",
+        "description": "One line per interview step, in this order: requirements, numbers, API, data model, main flow, deep dives. Start each line with \"✓ \" when the board or notes already cover that step, otherwise \"✗ \", then the step and, for ✗, a few words on what is missing."
+      },
+      {
+        "key": "fullDesign",
+        "description": "The finished design: one line per path, boxes joined by \" → \" like seen, then one line per key choice (data store, cache, queue, how data is split across machines) with a few words on why."
+      },
+      {
+        "key": "followUps",
+        "description": "3 or 4 questions an interviewer is likely to ask about this design, one per line, each as: question? → short answer."
+      },
+      {
+        "key": "question",
+        "description": "The design task as read from the screen, with any requirements and numbers shown. Copy numbers and names exactly. Empty if no task text is visible."
+      }
+    ]
+  }
 }

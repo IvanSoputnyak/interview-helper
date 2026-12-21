@@ -136,3 +136,21 @@ test("screenshot upload is refused to another device", NEEDS_LAN, async () => {
   const response = await fetch(`${phoneUrl}/api/analyze`, { method: "POST", body: screenshotForm() });
   assert.equal(response.status, 403);
 });
+
+test("design check returns a clear error when the api key is missing", async () => {
+  const response = await fetch(`${baseUrl}/api/design-check`, { method: "POST" });
+  assert.deepEqual([response.status, /OPENAI_API_KEY is missing/.test((await response.json()).error)], [400, true]);
+});
+
+test("design check of saved screens returns a clear error when the api key is missing", async () => {
+  const response = await fetch(`${baseUrl}/api/design-check-captures`, { method: "POST" });
+  assert.deepEqual([response.status, /OPENAI_API_KEY is missing/.test((await response.json()).error)], [400, true]);
+});
+
+test("every script the viewer page loads is served", async () => {
+  const page = await (await fetch(`${baseUrl}/`)).text();
+  const sources = [...page.matchAll(/<script src="([^"]+)"/g)].map((match) => match[1]);
+  const statuses = await Promise.all(sources.map(async (source) => [source, (await fetch(`${baseUrl}${source}`)).status]));
+  assert.ok(sources.includes("/design-format.js"), `viewer scripts: ${sources.join(", ")}`);
+  assert.deepEqual(statuses.filter(([, status]) => status !== 200), []);
+});

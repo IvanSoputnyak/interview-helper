@@ -11,8 +11,10 @@ const ANALYZE = "screen_analysis";
 const IMPROVE = "screen_analysis_improved";
 /** Explain asks for plain text, so its request has no text.format.name. */
 const EXPLAIN = "plain_text";
+const DESIGN_CHECK = "design_check";
+const STRESS_TEST = "design_check_stress_test";
 /** Queued fake replies per request kind (text.format.name), so concurrent requests can't take each other's reply. */
-const fakeReplies = { [ANALYZE]: [], [IMPROVE]: [], [EXPLAIN]: [] };
+const fakeReplies = { [ANALYZE]: [], [IMPROVE]: [], [EXPLAIN]: [], [DESIGN_CHECK]: [], [STRESS_TEST]: [] };
 const fakeRequests = [];
 let fakeOpenAI;
 let baseUrl = "";
@@ -197,9 +199,9 @@ test.before(async () => {
 });
 
 test.beforeEach(() => {
-  fakeReplies[ANALYZE].length = 0;
-  fakeReplies[IMPROVE].length = 0;
-  fakeReplies[EXPLAIN].length = 0;
+  for (const queue of Object.values(fakeReplies)) {
+    queue.length = 0;
+  }
 });
 
 // These run first, before any analysis exists or any frame is shared.
@@ -1236,4 +1238,250 @@ test("saved tasks are written to a readable folder in the saved-tasks folder", a
   await saveTask({ id: live.id });
   const folder = require("fs").readdirSync(savedTasksDir()).find((name) => name.endsWith(`_${live.id.slice(0, 8)}`));
   assert.ok(require("fs").existsSync(require("path").join(savedTasksDir(), folder, "task.json")));
+});
+
+// Design check: the phone's own button for system design on a whiteboard, with its own prompt and answer fields.
+const design = contract.systemDesign;
+const designCheck = () => postJSON("/api/design-check");
+const designCheckCaptures = () => postJSON("/api/design-check-captures");
+
+/** A Design check reply with every design field, in the contract's order (the order it is streamed in). */
+function designJSON(fields) {
+  const empty = Object.fromEntries(design.fields.map((field) => [field.key, ""]));
+  return JSON.stringify({ ...empty, ...fields });
+}
+
+/** Shares `frame` and runs Design check on it with the model reply `fields`. */
+async function checkDesignOf(frame, fields = {}) {
+  await shareFrame(frame);
+  replyWith(DESIGN_CHECK, designJSON({ seen: "Client → App → DB", summary: "Good start", question: "Design a URL shortener", ...fields }));
+  return designCheck();
+}
+
+/** String properties of the Mac app's SavedTask, read from its Swift source, so this test follows that struct. */
+function macSavedTaskStringFields() {
+  const source = require("fs").readFileSync(
+    require("path").join(__dirname, "..", "macos-native", "Sources", "InterviewHelperCore", "SavedTasks.swift"),
+    "utf8",
+  );
+  const body = source.match(/public struct SavedTask: Decodable[^{]*\{([\s\S]*?)\n\}/)[1];
+  return [...body.matchAll(/public let (\w+): String\n/g)].map((match) => match[1]);
+}
+
+test("design check after sharing stops answers 503 that says how to start sharing", async () => {
+  const stopSharing = await shareFrame(Buffer.from([0xff, 0xd8, 0x90]));
+  await stopSharing();
+  const { status, body } = await designCheck();
+  assert.deepEqual([status, /Share to phone/.test(body.error)], [503, true]);
+});
+
+test("design check sends the design system prompt", async () => {
+  await checkDesignOf(Buffer.from([0xff, 0xd8, 0x91]));
+  assert.equal(fakeRequests.at(-1).input[0].content, design.systemPrompt);
+});
+
+test("design check asks for the strict design schema", async () => {
+  await checkDesignOf(Buffer.from([0xff, 0xd8, 0x92]));
+  const { format } = fakeRequests.at(-1).text;
+  assert.deepEqual([format.name, format.strict, format.schema.required], [DESIGN_CHECK, true, design.fields.map((f) => f.key)]);
+});
+
+test("design check sends the shared frame as its only image", async () => {
+  const frame = Buffer.from([0xff, 0xd8, 0x93]);
+  await checkDesignOf(frame);
+  assert.deepEqual(sentImages(fakeRequests.at(-1)), [jpegDataUrl(frame)]);
+});
+
+test("design check answers a design answer with the fields the model wrote", async () => {
+  const { body } = await checkDesignOf(Buffer.from([0xff, 0xd8, 0x94]), { issues: "DB: one copy only" });
+  assert.deepEqual([body.kind, body.seen, body.issues, body.detectedContentType], ["design", "Client → App → DB", "DB: one copy only", "system_design"]);
+});
+
+test("design check keeps at most three Add next lines", async () => {
+  const { body } = await checkDesignOf(Buffer.from([0xff, 0xd8, 0x95]), { addNext: "1. a\n2. b\n3. c\n4. d" });
+  assert.equal(body.addNext, "1. a\n2. b\n3. c");
+});
+
+test("design check makes its answer the live one for every viewer", async () => {
+  const { body } = await checkDesignOf(Buffer.from([0xff, 0xd8, 0x96]));
+  assert.deepEqual([(await latest()).id, (await latest()).kind], [body.id, "design"]);
+});
+
+test("design check while a coding answer is live sends exactly the design prompt, with no previous check", async () => {
+  await analyzeOneScreen(Buffer.from([0xff, 0xd8, 0x97]));
+  await checkDesignOf(Buffer.from([0xff, 0xd8, 0x98]));
+  assert.equal(userText(fakeRequests.at(-1)), design.analyzePrompt.join("\n"));
+});
+
+test("design check after Clear sends no previous check", async () => {
+  await checkDesignOf(Buffer.from([0xff, 0xd8, 0x99]));
+  await postJSON("/api/clear");
+  await checkDesignOf(Buffer.from([0xff, 0xd8, 0x9a]));
+  assert.equal(userText(fakeRequests.at(-1)), design.analyzePrompt.join("\n"));
+});
+
+test("design check while a design answer is live sends that check to compare with", async () => {
+  await checkDesignOf(Buffer.from([0xff, 0xd8, 0x9b]), { summary: "No cache yet", addNext: "1. Cache between App and DB" });
+  await checkDesignOf(Buffer.from([0xff, 0xd8, 0x9c]));
+  const prompt = userText(fakeRequests.at(-1));
+  assert.ok(prompt.includes(`${design.previousCheckNote}\nPrevious seen: Client → App → DB\nPrevious summary: No cache yet\nPrevious addNext: 1. Cache between App and DB`));
+});
+
+test("a non-JSON design reply is shown as the verdict of a design answer", async () => {
+  await shareFrame(Buffer.from([0xff, 0xd8, 0x9d]));
+  replyWith(DESIGN_CHECK, "The board is too small to read.");
+  const { body } = await designCheck();
+  assert.deepEqual([body.kind, body.summary, body.seen], ["design", "The board is too small to read.", ""]);
+});
+
+test("design check surfaces an OpenAI error as JSON 500 and keeps the live answer", async () => {
+  const live = (await checkDesignOf(Buffer.from([0xff, 0xd8, 0x9e]))).body;
+  replyWith(DESIGN_CHECK, "Invalid schema", { status: 400 });
+  const { status, body } = await designCheck();
+  assert.deepEqual([status, body.error, (await latest()).id], [500, "Failed to check the design on the shared screen.", live.id]);
+});
+
+test("while a design answer is written, viewers get I see, the verdict and Add next so far, marked as design", async () => {
+  const client = createPollingClient(baseUrl);
+  const viewer = await client.connect();
+  await shareFrame(Buffer.from([0xff, 0xd8, 0x9f]));
+  replyWith(DESIGN_CHECK, designJSON({ seen: "Client → App", summary: "Good start", addNext: "1. Cache", fullDesign: "x".repeat(200) }), {
+    chunks: 8,
+    chunkDelayMs: 200,
+  });
+
+  const [events] = await Promise.all([viewerEventsUntil(client, viewer.sid, "analysis:update"), designCheck()]);
+
+  const partials = events.filter(([name]) => name === "analysis:partial").map(([, answer]) => answer);
+  assert.deepEqual(Object.keys(partials[0]).sort(), ["addNext", "kind", "seen", "summary"]);
+  assert.ok(partials.every((answer) => answer.kind === "design"));
+});
+
+test("design check of saved screens with nothing saved answers 400 that says to tap Capture", async () => {
+  await discardCaptures();
+  const { status, body } = await designCheckCaptures();
+  assert.deepEqual([status, body.error], [400, "No saved screens yet. Tap Capture first."]);
+});
+
+test("design check of saved screens sends them all in order with the board note first", async () => {
+  await discardCaptures();
+  const first = Buffer.from([0xff, 0xd8, 0xa0]);
+  const second = Buffer.from([0xff, 0xd8, 0xa1]);
+  await captureFrame(first);
+  await captureFrame(second);
+  await postJSON("/api/clear");
+  replyWith(DESIGN_CHECK, designJSON({ summary: "Whole board" }));
+  await designCheckCaptures();
+  const request = fakeRequests.at(-1);
+  assert.deepEqual(
+    [sentImages(request), userText(request)],
+    [[jpegDataUrl(first), jpegDataUrl(second)], [design.multiScreenNote, "", ...design.analyzePrompt].join("\n")],
+  );
+});
+
+test("a successful design check of saved screens empties them", async () => {
+  await discardCaptures();
+  await captureFrame(Buffer.from([0xff, 0xd8, 0xa2]));
+  replyWith(DESIGN_CHECK, designJSON({ summary: "s" }));
+  await designCheckCaptures();
+  assert.equal((await designCheckCaptures()).status, 400);
+});
+
+test("a failed design check of saved screens keeps them so the phone can try again", async () => {
+  await discardCaptures();
+  await captureFrame(Buffer.from([0xff, 0xd8, 0xa3]));
+  replyWith(DESIGN_CHECK, "busy", { status: 400 });
+  await designCheckCaptures();
+  replyWith(DESIGN_CHECK, designJSON({ summary: "second try" }));
+  const { status, body } = await designCheckCaptures();
+  assert.deepEqual([status, body.summary], [200, "second try"]);
+});
+
+test("Capture & analyze after a design check still sends the coding prompt and schema", async () => {
+  await checkDesignOf(Buffer.from([0xff, 0xd8, 0xa4]));
+  replyWith(ANALYZE, analysisJSON({ summary: "s" }));
+  await analyzeScreen();
+  const request = fakeRequests.at(-1);
+  assert.deepEqual([request.text.format.name, userText(request), request.input[0].content], [ANALYZE, contract.defaultAnalyzePrompt.join("\n"), contract.systemPrompt]);
+});
+
+test("a coding answer says it is a coding answer", async () => {
+  const live = await analyzeOneScreen(Buffer.from([0xff, 0xd8, 0xa5]));
+  assert.equal(live.kind, "coding");
+});
+
+test("improve on a design answer runs the stress test with the design prompts", async () => {
+  await checkDesignOf(Buffer.from([0xff, 0xd8, 0xa6]));
+  replyWith(STRESS_TEST, designJSON({ summary: "Fails at 10x" }));
+  await improve();
+  const request = fakeRequests.at(-1);
+  assert.deepEqual(
+    [request.text.format.name, request.input[0].content, userText(request).startsWith(design.improveInstructions.join("\n"))],
+    [STRESS_TEST, design.improveSystemPrompt, true],
+  );
+});
+
+test("a stress test keeps the answer's id, kind and what was read from the board", async () => {
+  const live = (await checkDesignOf(Buffer.from([0xff, 0xd8, 0xa7]))).body;
+  replyWith(STRESS_TEST, designJSON({ summary: "Fails at 10x", seen: "" }));
+  const { body } = await improve();
+  assert.deepEqual([body.id, body.kind, body.seen, body.summary], [live.id, "design", "Client → App → DB", "Fails at 10x"]);
+});
+
+test("a stress test that is not JSON keeps the design and shows the text as the verdict", async () => {
+  await checkDesignOf(Buffer.from([0xff, 0xd8, 0xa8]), { fullDesign: "Client → LB → App" });
+  replyWith(STRESS_TEST, "not json");
+  const { body } = await improve();
+  assert.deepEqual([body.summary, body.fullDesign], ["not json", "Client → LB → App"]);
+});
+
+test("explain on a design answer uses the design explain prompts", async () => {
+  await checkDesignOf(Buffer.from([0xff, 0xd8, 0xa9]));
+  replyWith(EXPLAIN, "Idea: like a post office.");
+  await explain();
+  const request = fakeRequests.at(-1);
+  assert.deepEqual(
+    [request.input[0].content, userText(request).startsWith(design.explainInstructions.join("\n"))],
+    [design.explainSystemPrompt, true],
+  );
+});
+
+test("a saved design task keeps its kind and design fields", async () => {
+  const live = (await checkDesignOf(Buffer.from([0xff, 0xd8, 0xaa]), { addNext: "1. Cache" })).body;
+  replyWith(EXPLAIN, "Idea: like a post office.");
+  await saveTask({ id: live.id });
+  const { body } = await getJSON(`/api/saved/${live.id}`);
+  assert.deepEqual([body.kind, body.seen, body.addNext], ["design", "Client → App → DB", "1. Cache"]);
+});
+
+test("a saved design task has every text field the Mac app's History needs, so it opens there", async () => {
+  const live = (await checkDesignOf(Buffer.from([0xff, 0xd8, 0xab]))).body;
+  replyWith(EXPLAIN, "Idea: like a post office.");
+  await saveTask({ id: live.id });
+  const { body } = await getJSON(`/api/saved/${live.id}`);
+  const required = macSavedTaskStringFields();
+  assert.ok(required.length >= 10, `read only ${required.length} fields from SavedTasks.swift`);
+  assert.deepEqual(required.filter((key) => typeof body[key] !== "string"), []);
+});
+
+test("a saved design task shows the whole design in the Mac app's text", async () => {
+  const live = (await checkDesignOf(Buffer.from([0xff, 0xd8, 0xac]), { addNext: "1. Cache" })).body;
+  replyWith(EXPLAIN, "Idea: like a post office.");
+  await saveTask({ id: live.id });
+  const { body } = await getJSON(`/api/saved/${live.id}`);
+  assert.equal(body.solution, "I see\nClient → App → DB\n\nAdd next\n1. Cache");
+});
+
+test("saving a design answer not explained yet explains it with the design explain prompt", async () => {
+  const live = (await checkDesignOf(Buffer.from([0xff, 0xd8, 0xad]))).body;
+  replyWith(EXPLAIN, "Idea: like a post office.");
+  const { explained } = await saveTask({ id: live.id });
+  const explainRequest = fakeRequests.filter((request) => !request.text?.format?.name).at(-1);
+  assert.deepEqual([explained.explained, explainRequest.input[0].content], [true, design.explainSystemPrompt]);
+});
+
+test("a saved coding task says it is a coding task", async () => {
+  const live = await analyzeOneScreen(Buffer.from([0xff, 0xd8, 0xae]));
+  await saveTask({ id: live.id });
+  assert.equal((await getJSON(`/api/saved/${live.id}`)).body.kind, "coding");
 });

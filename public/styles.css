@@ -264,9 +264,50 @@ input[type="text"] {
   padding-right: 6px;
 }
 
-/* "Analyze 3 screens" is the main action of its row: give it room to stay on one line next to Discard. */
-.viewer #analyzeCapturesBtn {
+/* "Analyze 3 screens" and "Design check 3 screens" are the main actions of their row; their labels may wrap
+   onto two lines so all three buttons fit a 390px-wide phone. */
+.viewer #analyzeCapturesBtn,
+.viewer #designCapturesBtn {
   flex: 2;
+}
+
+.viewer .captures-row button {
+  line-height: 1.2;
+}
+
+/* Design check answer: small grey titles, the verdict as the biggest text like a coding summary, and the boxes
+   and arrows read from the board in the code block's dark panel so each path stays on its own line. */
+.viewer .design-section h4 {
+  margin: 18px 0 0;
+  color: var(--muted);
+  font-size: 0.82rem;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+}
+
+.viewer .design-text {
+  margin-top: 4px;
+}
+
+.viewer .design-text.is-summary {
+  font-size: 1.18rem;
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+.viewer .design-text.is-addNext {
+  font-weight: 600;
+}
+
+.viewer .design-text.is-seen,
+.viewer .design-text.is-fullDesign {
+  padding: 10px 12px;
+  background: #1e1e1e;
+  border-radius: 8px;
+  color: #d4d4d4;
+  font: 0.88rem/1.6 ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  overflow-wrap: anywhere;
 }
 
 .viewer h3 {
