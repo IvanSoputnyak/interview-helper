@@ -20,6 +20,8 @@ final class ResultsWindowController: NSWindowController, NSWindowDelegate, NSTex
     private static let log = Logger(subsystem: KeychainStore.service, category: "History")
     /// Bumped whenever History shows something new, so a slow reply for an earlier page is dropped.
     private var historyGeneration = 0
+    /// The saved task History shows and its screenshots, so "Copy as text" can copy it; nil on any other page.
+    private var openSavedTask: (task: SavedTask, screens: [Int: NSImage])?
     private let textFont = NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)
     private let headingFont = NSFont.monospacedSystemFont(ofSize: 13, weight: .bold)
 
@@ -98,6 +100,7 @@ final class ResultsWindowController: NSWindowController, NSWindowDelegate, NSTex
                 let task = try SavedTasks.parseTask(data, response: response)
                 let screens = await loadScreens(of: task)
                 guard isCurrentHistoryPage(page) else { return }
+                openSavedTask = (task, screens)
                 renderHistory(HistoryPage.detailLines(task), screens: screens)
             } catch {
                 guard isCurrentHistoryPage(page) else { return }
@@ -146,7 +149,18 @@ final class ResultsWindowController: NSWindowController, NSWindowDelegate, NSTex
         }
     }
 
-    /// Links in the History text: open a saved task, go back to the list, or delete.
+    /// Puts the open saved task on the clipboard as plain text and shows "Copied ✓" without moving the page.
+    private func copySavedTask(id: String) {
+        guard state.isShowingHistory, let open = openSavedTask, open.task.id == id else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(HistoryPage.copiedText(open.task), forType: .string)
+        let scrollOrigin = scrollView.contentView.bounds.origin
+        renderHistory(HistoryPage.detailLines(open.task, copied: true), screens: open.screens)
+        scrollView.contentView.scroll(to: scrollOrigin)
+        scrollView.reflectScrolledClipView(scrollView.contentView)
+    }
+
+    /// Links in the History text: open a saved task, go back to the list, copy or delete it.
     func textView(_ textView: NSTextView, clickedOnLink link: Any, at charIndex: Int) -> Bool {
         guard let url = link as? URL, let target = HistoryLink(url: url) else { return false }
         switch target {
@@ -156,11 +170,14 @@ final class ResultsWindowController: NSWindowController, NSWindowDelegate, NSTex
             showSavedTaskList()
         case .delete(let id):
             deleteSavedTask(id: id)
+        case .copy(let id):
+            copySavedTask(id: id)
         }
         return true
     }
 
     private func startHistoryPage() -> Int {
+        openSavedTask = nil
         historyGeneration += 1
         return historyGeneration
     }

@@ -839,8 +839,38 @@ test("a viewer that connects is told how many screens are saved", async () => {
 });
 
 // Saved tasks: the phone's Save button keeps the live answer with its screens; the Mac app's History reads them.
-const saveTask = (payload) => postJSON("/api/saved", payload);
 const savedTasksDir = () => process.env.SAVED_TASKS_DIR;
+
+/** The "saved:explained" a viewer gets for this saved version (id and createdAt), once it arrives. */
+async function savedExplainedFor(client, sid, { id, createdAt }) {
+  const isForVersion = ([name, payload]) => name === "saved:explained" && payload.id === id && payload.createdAt === createdAt;
+  const events = [];
+  while (!events.some(isForVersion)) {
+    events.push(...(await viewerEventsUntil(client, sid, "saved:explained")));
+  }
+  return events.find(isForVersion)[1];
+}
+
+/**
+ * Starts Save with a viewer listening. `settled` resolves with the "saved:explained" a viewer gets once the explanation
+ * started for this saved version is stored or has failed, or with null when Save started none.
+ */
+async function startSave(payload) {
+  const client = createPollingClient(baseUrl);
+  const viewer = await client.connectViewer();
+  const saved = await postJSON("/api/saved", payload);
+  const outcome = saved.body.explaining ? savedExplainedFor(client, viewer.sid, saved.body) : Promise.resolve(null);
+  return { ...saved, settled: outcome.finally(() => client.close(viewer.sid)) };
+}
+
+/** Saves and waits for the explanation it started, so that never takes a model reply queued by a later test. */
+async function saveTask(payload) {
+  const { settled, ...saved } = await startSave(payload);
+  return { ...saved, explained: await settled };
+}
+
+/** How many explain requests the fake OpenAI has received so far. */
+const explainRequestCount = () => fakeRequests.filter((request) => !request.text?.format?.name).length;
 
 async function getJSON(route) {
   const response = await fetch(`${baseUrl}${route}`);
@@ -924,10 +954,11 @@ test("a saved task keeps the explanation shown for it", async () => {
   assert.equal((await getJSON(`/api/saved/${live.id}`)).body.explanation, "Idea: remember numbers.");
 });
 
-test("a task saved before Explain has an empty explanation", async () => {
+test("a task saved before Explain gets its explanation after saving", async () => {
   const live = await analyzeOneScreen(Buffer.from([0xff, 0xd8, 0x59]));
+  replyWith(EXPLAIN, "Idea: added after saving.");
   await saveTask({ id: live.id });
-  assert.equal((await getJSON(`/api/saved/${live.id}`)).body.explanation, "");
+  assert.equal((await getJSON(`/api/saved/${live.id}`)).body.explanation, "Idea: added after saving.");
 });
 
 test("an explanation of an earlier answer is not saved with a newer one", async () => {
@@ -935,8 +966,9 @@ test("an explanation of an earlier answer is not saved with a newer one", async 
   replyWith(EXPLAIN, "Idea: about the old answer.");
   await explain();
   const newer = await analyzeOneScreen(Buffer.from([0xff, 0xd8, 0x5b]));
+  replyWith(EXPLAIN, "Idea: about the newer answer.");
   await saveTask({ id: newer.id });
-  assert.equal((await getJSON(`/api/saved/${newer.id}`)).body.explanation, "");
+  assert.equal((await getJSON(`/api/saved/${newer.id}`)).body.explanation, "Idea: about the newer answer.");
 });
 
 test("an explanation of the code before Improve is not saved with the improved code", async () => {
@@ -945,8 +977,181 @@ test("an explanation of the code before Improve is not saved with the improved c
   await explain();
   replyWith(IMPROVE, analysisJSON({ question: "Saved question", codeSnippet: "better" }));
   await improve();
+  replyWith(EXPLAIN, "Idea: about the improved code.");
   await saveTask({ id: live.id });
-  assert.equal((await getJSON(`/api/saved/${live.id}`)).body.explanation, "");
+  assert.equal((await getJSON(`/api/saved/${live.id}`)).body.explanation, "Idea: about the improved code.");
+});
+
+// The explanation is fetched after Save answers: Save stays instant and the task is kept even if explaining fails.
+
+test("save answers before the explanation is ready", async () => {
+  const live = await analyzeOneScreen(Buffer.from([0xff, 0xd8, 0x70]));
+  replyWith(EXPLAIN, "Idea: ready later.", { delayMs: 300 });
+  const { settled } = await startSave({ id: live.id });
+  const rightAfterSave = (await getJSON(`/api/saved/${live.id}`)).body.explanation;
+  await settled;
+  assert.equal(rightAfterSave, "");
+});
+
+test("save names the version of the answer it saved", async () => {
+  const live = await analyzeOneScreen(Buffer.from([0xff, 0xd8, 0x7e]));
+  replyWith(EXPLAIN, "Idea.");
+  const { body } = await saveTask({ id: live.id });
+  assert.equal(body.createdAt, live.createdAt);
+});
+
+test("save says it is explaining an answer that has no explanation yet", async () => {
+  const live = await analyzeOneScreen(Buffer.from([0xff, 0xd8, 0x71]));
+  replyWith(EXPLAIN, "Idea.");
+  const { body } = await saveTask({ id: live.id });
+  assert.equal(body.explaining, true);
+});
+
+test("viewers are told when the explanation was added to the saved task", async () => {
+  const live = await analyzeOneScreen(Buffer.from([0xff, 0xd8, 0x72]));
+  replyWith(EXPLAIN, "Idea.");
+  const { explained } = await saveTask({ id: live.id });
+  assert.deepEqual(explained, { id: live.id, createdAt: live.createdAt, explained: true });
+});
+
+test("an answer explained before Save is saved without another model call", async () => {
+  const live = await analyzeOneScreen(Buffer.from([0xff, 0xd8, 0x73]));
+  replyWith(EXPLAIN, "Idea: shown on the phone.");
+  await explain();
+  const before = explainRequestCount();
+  await saveTask({ id: live.id });
+  assert.equal(explainRequestCount(), before);
+});
+
+test("save does not say it is explaining an answer explained before", async () => {
+  const live = await analyzeOneScreen(Buffer.from([0xff, 0xd8, 0x74]));
+  replyWith(EXPLAIN, "Idea.");
+  await explain();
+  const { body } = await saveTask({ id: live.id });
+  assert.equal(body.explaining, false);
+});
+
+test("saving again after the explanation was added makes no new model call", async () => {
+  const live = await analyzeOneScreen(Buffer.from([0xff, 0xd8, 0x75]));
+  replyWith(EXPLAIN, "Idea.");
+  await saveTask({ id: live.id });
+  const before = explainRequestCount();
+  await saveTask({ id: live.id });
+  assert.equal(explainRequestCount(), before);
+});
+
+test("saving again while the explanation is still being written makes no second model call", async () => {
+  const live = await analyzeOneScreen(Buffer.from([0xff, 0xd8, 0x76]));
+  replyWith(EXPLAIN, "Idea.", { delayMs: 300 });
+  const before = explainRequestCount();
+  const saves = await Promise.all([startSave({ id: live.id }), startSave({ id: live.id })]);
+  await Promise.all(saves.map(({ settled }) => settled));
+  assert.equal(explainRequestCount() - before, 1);
+});
+
+test("a failed explanation keeps the task saved", async () => {
+  const live = await analyzeOneScreen(Buffer.from([0xff, 0xd8, 0x77]));
+  // 400: the SDK does not retry it, so the test does not wait for retries.
+  replyWith(EXPLAIN, "model refused", { status: 400 });
+  await saveTask({ id: live.id });
+  const { status, body } = await getJSON(`/api/saved/${live.id}`);
+  assert.deepEqual([status, body.explanation], [200, ""]);
+});
+
+test("viewers are told when the explanation could not be fetched", async () => {
+  const live = await analyzeOneScreen(Buffer.from([0xff, 0xd8, 0x78]));
+  replyWith(EXPLAIN, "model refused", { status: 400 });
+  const { explained } = await saveTask({ id: live.id });
+  assert.deepEqual([explained.id, explained.explained, typeof explained.error], [live.id, false, "string"]);
+});
+
+test("an empty explanation is reported as not added", async () => {
+  const live = await analyzeOneScreen(Buffer.from([0xff, 0xd8, 0x79]));
+  replyWith(EXPLAIN, "   ");
+  const { explained } = await saveTask({ id: live.id });
+  assert.deepEqual([explained.explained, explained.error], [false, "The model returned an empty explanation. Try again."]);
+});
+
+test("a late explanation of the code before Improve does not replace the improved code's", async () => {
+  const live = await analyzeOneScreen(Buffer.from([0xff, 0xd8, 0x7a]));
+  replyWith(EXPLAIN, "Idea: about the code before Improve.", { delayMs: 300 });
+  replyWith(EXPLAIN, "Idea: about the improved code.");
+  const first = await startSave({ id: live.id });
+  replyWith(IMPROVE, analysisJSON({ question: "Saved question", codeSnippet: "better" }));
+  await improve();
+  await saveTask({ id: live.id });
+  await first.settled;
+  assert.equal((await getJSON(`/api/saved/${live.id}`)).body.explanation, "Idea: about the improved code.");
+});
+
+test("a late explanation of the code before Improve is reported as not added", async () => {
+  const live = await analyzeOneScreen(Buffer.from([0xff, 0xd8, 0x7b]));
+  replyWith(EXPLAIN, "Idea: about the code before Improve.", { delayMs: 300 });
+  replyWith(EXPLAIN, "Idea: about the improved code.");
+  const first = await startSave({ id: live.id });
+  replyWith(IMPROVE, analysisJSON({ question: "Saved question", codeSnippet: "better" }));
+  await improve();
+  await saveTask({ id: live.id });
+  assert.equal((await first.settled).explained, false);
+});
+
+test("a late explanation does not bring back a task deleted meanwhile", async () => {
+  const live = await analyzeOneScreen(Buffer.from([0xff, 0xd8, 0x7c]));
+  replyWith(EXPLAIN, "Idea: too late.", { delayMs: 300 });
+  const { settled } = await startSave({ id: live.id });
+  await fetch(`${baseUrl}/api/saved/${live.id}`, { method: "DELETE" });
+  await settled;
+  assert.equal((await getJSON(`/api/saved/${live.id}`)).status, 404);
+});
+
+test("the explanation after saving sends the answer's text and no screenshot", async () => {
+  const live = await analyzeOneScreen(Buffer.from([0xff, 0xd8, 0x7f]));
+  replyWith(EXPLAIN, "Idea.");
+  await saveTask({ id: live.id });
+  const explainRequest = fakeRequests.filter((request) => !request.text?.format?.name).at(-1);
+  assert.deepEqual(explainRequest.input[1].content.map((part) => part.type), ["input_text"]);
+});
+
+test("a late explanation of the code before Improve is not kept for the next Save", async () => {
+  const live = await analyzeOneScreen(Buffer.from([0xff, 0xd8, 0x80]));
+  replyWith(EXPLAIN, "Idea: about the code before Improve.", { delayMs: 300 });
+  const first = await startSave({ id: live.id });
+  replyWith(IMPROVE, analysisJSON({ question: "Saved question", codeSnippet: "better" }));
+  await improve();
+  await first.settled;
+  replyWith(EXPLAIN, "Idea: about the improved code.");
+  await saveTask({ id: live.id });
+  assert.equal((await getJSON(`/api/saved/${live.id}`)).body.explanation, "Idea: about the improved code.");
+});
+
+test("an explanation shown on the phone is not replaced by a late one from Save", async () => {
+  const live = await analyzeOneScreen(Buffer.from([0xff, 0xd8, 0x81]));
+  replyWith(EXPLAIN, "Idea: written after Save.", { delayMs: 300 });
+  replyWith(EXPLAIN, "Idea: shown on the phone.");
+  const first = await startSave({ id: live.id });
+  await explain();
+  await saveTask({ id: live.id });
+  await first.settled;
+  assert.equal((await getJSON(`/api/saved/${live.id}`)).body.explanation, "Idea: shown on the phone.");
+});
+
+test("an explanation shown on the phone is the one a later Save keeps, even after a late one from Save", async () => {
+  const live = await analyzeOneScreen(Buffer.from([0xff, 0xd8, 0x82]));
+  replyWith(EXPLAIN, "Idea: written after Save.", { delayMs: 300 });
+  replyWith(EXPLAIN, "Idea: shown on the phone.");
+  const first = await startSave({ id: live.id });
+  await explain();
+  await first.settled;
+  await saveTask({ id: live.id });
+  assert.equal((await getJSON(`/api/saved/${live.id}`)).body.explanation, "Idea: shown on the phone.");
+});
+
+test("saving again keeps the explanation added after the first save", async () => {
+  const live = await analyzeOneScreen(Buffer.from([0xff, 0xd8, 0x7d]));
+  replyWith(EXPLAIN, "Idea: kept for the next Save.");
+  await saveTask({ id: live.id });
+  await saveTask({ id: live.id });
+  assert.equal((await getJSON(`/api/saved/${live.id}`)).body.explanation, "Idea: kept for the next Save.");
 });
 
 test("saving again after Improve updates the saved task with the improved code", async () => {
@@ -1026,8 +1231,9 @@ test("save answers JSON 500 when the saved-tasks folder cannot be written", asyn
   assert.deepEqual([status, body.error], [500, "Failed to save the task."]);
 });
 
-test("saved tasks are written to the saved-tasks folder", async () => {
+test("saved tasks are written to a readable folder in the saved-tasks folder", async () => {
   const live = await analyzeOneScreen(Buffer.from([0xff, 0xd8, 0x66]));
   await saveTask({ id: live.id });
-  assert.ok(require("fs").existsSync(require("path").join(savedTasksDir(), live.id, "task.json")));
+  const folder = require("fs").readdirSync(savedTasksDir()).find((name) => name.endsWith(`_${live.id.slice(0, 8)}`));
+  assert.ok(require("fs").existsSync(require("path").join(savedTasksDir(), folder, "task.json")));
 });

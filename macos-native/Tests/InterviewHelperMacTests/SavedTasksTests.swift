@@ -152,7 +152,7 @@ struct SavedTaskReplyTests {
 
 @Suite("History links")
 struct HistoryLinkTests {
-    @Test(arguments: [HistoryLink.open(taskID), .back, .delete(taskID)])
+    @Test(arguments: [HistoryLink.open(taskID), .back, .delete(taskID), .copy(taskID)])
     func test_historyLink_survivesTheRoundTripThroughItsURL(link: HistoryLink) {
         #expect(HistoryLink(url: link.url) == link)
     }
@@ -163,6 +163,14 @@ struct HistoryLinkTests {
 
     @Test func test_historyLink_openWithoutAnID_isNil() {
         #expect(HistoryLink(url: URL(string: "ih-history://open")!) == nil)
+    }
+
+    @Test func test_historyLink_copyWithoutAnID_isNil() {
+        #expect(HistoryLink(url: URL(string: "ih-history://copy")!) == nil)
+    }
+
+    @Test func test_historyLink_copyURL_namesTheTask() {
+        #expect(HistoryLink.copy(taskID).url.absoluteString == "ih-history://copy/\(taskID)")
     }
 
     @Test func test_historyLink_withAnUnknownAction_isNil() {
@@ -249,6 +257,40 @@ struct HistoryPageTests {
 
     @Test func test_detailLines_endWithTheDeleteLink() throws {
         #expect(HistoryPage.detailLines(try task(), timeZone: utc, locale: english).last == .link("Delete this saved task", .delete(taskID)))
+    }
+
+    @Test func test_detailLines_offerToCopyTheTaskRightBeforeDelete() throws {
+        let lines = HistoryPage.detailLines(try task(), timeZone: utc, locale: english)
+        #expect(lines.suffix(2).first == .link("Copy as text", .copy(taskID)))
+    }
+
+    @Test func test_detailLines_onceCopied_sayCopied() throws {
+        let lines = HistoryPage.detailLines(try task(), copied: true, timeZone: utc, locale: english)
+        #expect(lines.contains(.link("Copied ✓", .copy(taskID))))
+    }
+
+    @Test func test_detailLines_onceCopied_stillEndWithTheDeleteLink() throws {
+        let lines = HistoryPage.detailLines(try task(), copied: true, timeZone: utc, locale: english)
+        #expect(lines.last == .link("Delete this saved task", .delete(taskID)))
+    }
+
+    @Test func test_copiedText_isTheAnswerAsShownWithItsExplanation() throws {
+        let saved = try task(explanation: "Idea: remember numbers.")
+        let shown = ResultsText.compose(analysis: saved.analysis, explanation: "Idea: remember numbers.", showSolution: true)
+        #expect(HistoryPage.copiedText(saved) == shown)
+    }
+
+    @Test func test_copiedText_withoutAnExplanation_leavesTheExplanationHeadingOut() throws {
+        #expect(!HistoryPage.copiedText(try task()).contains(ResultsText.explanationHeading))
+    }
+
+    @Test func test_copiedText_includesTheCode() throws {
+        #expect(HistoryPage.copiedText(try task()).contains("Code\nreturn []"))
+    }
+
+    @Test func test_copiedText_isTheTextTheDetailPageShows() throws {
+        let saved = try task(explanation: "Idea.")
+        #expect(HistoryPage.detailLines(saved, timeZone: utc, locale: english).contains(.text(HistoryPage.copiedText(saved))))
     }
 
     @Test func test_savedDate_whenNotADate_showsTheTextAsIs() {

@@ -35,6 +35,8 @@ const SHARING_STOPPED_TEXT = "Sharing stopped on the Mac. Click IH → Share to 
 /** Save while a new answer is still being written would keep the previous answer, not the one on screen. */
 const ANSWER_NOT_FINISHED_TEXT = "Wait for the answer to finish, then Save.";
 let shownAnalysisId = null;
+/** The saved version ({ id, createdAt }) this phone is waiting to hear the explanation of, or null. */
+let awaitedSavedVersion = null;
 let liveFrameUrl = null;
 let lastFrameAt = null;
 let hiddenSince = null;
@@ -310,7 +312,19 @@ function saveAnswer() {
     route: "/api/saved",
     body: { id: shownAnalysisId },
   };
-  return runAction(action, (payload) => (payload.updated ? "Saved copy updated." : "Saved."));
+  return runAction(action, (payload) => {
+    awaitedSavedVersion = payload.explaining ? { id: payload.id, createdAt: payload.createdAt } : null;
+    return SaveFormat.saveResultText(payload);
+  });
+}
+
+/** Says whether the explanation of the version this phone saved was added; other phones and versions are ignored. */
+function renderSavedExplained(outcome) {
+  if (!awaitedSavedVersion || outcome.id !== awaitedSavedVersion.id || outcome.createdAt !== awaitedSavedVersion.createdAt) {
+    return;
+  }
+  awaitedSavedVersion = null;
+  actionStatusEl.textContent = SaveFormat.savedExplainedText(outcome);
 }
 
 /** Removes the answer on every phone (the server pushes the empty state to the others over the socket). */
@@ -344,6 +358,7 @@ function connect() {
   socket.on("analysis:update", renderAnalysis);
   socket.on("analysis:partial", renderAnswerSoFar);
   socket.on("captures:update", renderCaptureCount);
+  socket.on("saved:explained", renderSavedExplained);
   // Confirming each frame tells the server to send the next (newest) one, so frames never queue on slow Wi-Fi.
   socket.on("screen:frame", (frame, confirm) => {
     renderFrame(frame);

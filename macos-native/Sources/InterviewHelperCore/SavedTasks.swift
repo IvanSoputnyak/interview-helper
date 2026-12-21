@@ -102,11 +102,14 @@ public enum SavedTasks {
     }
 }
 
-/// What a link in the History text does; carried in the link's URL (ih-history://open/<id>, …/back, …/delete/<id>).
+/// What a link in the History text does; carried in the link's URL (ih-history://open/<id>, …/back, …/delete/<id>,
+/// …/copy/<id>).
 public enum HistoryLink: Equatable, Sendable {
     case open(String)
     case back
     case delete(String)
+    /// Copy the saved task as plain text.
+    case copy(String)
 
     private static let scheme = "ih-history"
 
@@ -118,6 +121,8 @@ public enum HistoryLink: Equatable, Sendable {
             return URL(string: "\(Self.scheme)://back")!
         case .delete(let id):
             return URL(string: "\(Self.scheme)://delete/\(id)")!
+        case .copy(let id):
+            return URL(string: "\(Self.scheme)://copy/\(id)")!
         }
     }
 
@@ -132,6 +137,8 @@ public enum HistoryLink: Equatable, Sendable {
             self = .open(id)
         case ("delete", let id?):
             self = .delete(id)
+        case ("copy", let id?):
+            self = .copy(id)
         default:
             return nil
         }
@@ -166,6 +173,8 @@ public enum HistoryPage {
     static let noMacCapturesText = "No Mac captures yet. Capture with ⌥⇧S from the menu bar."
     static let backLabel = "← Back to history"
     static let deleteLabel = "Delete this saved task"
+    static let copyLabel = "Copy as text"
+    static let copiedLabel = "Copied ✓"
     static let recentSeparator = "———"
     static let savedDateFormat = "MMM d, yyyy 'at' h:mm a"
 
@@ -178,14 +187,20 @@ public enum HistoryPage {
         [.link(backLabel, .back), .text(loadingText)]
     }
 
-    /// One saved task: back link, when it was saved, its screenshots, the answer and explanation, then delete.
-    public static func detailLines(_ task: SavedTask, timeZone: TimeZone = .current, locale: Locale = .current) -> [HistoryLine] {
-        let explanation = task.explanation.isEmpty ? nil : task.explanation
-        let answer = ResultsText.compose(analysis: task.analysis, explanation: explanation, showSolution: true)
+    /// One saved task: back link, when it was saved, its screenshots, the answer and explanation, then copy and
+    /// delete. `copied` is true once the task was copied, so the copy link says so.
+    public static func detailLines(_ task: SavedTask, copied: Bool = false, timeZone: TimeZone = .current, locale: Locale = .current) -> [HistoryLine] {
         let screens = task.screens.indices.map { HistoryLine.screen($0 + 1) }
         return [.link(backLabel, .back), .text("Saved \(savedDate(task.savedAt, timeZone: timeZone, locale: locale))")]
             + screens
-            + [.text(answer), .link(deleteLabel, .delete(task.id))]
+            + [.text(copiedText(task)), .link(copied ? copiedLabel : copyLabel, .copy(task.id)), .link(deleteLabel, .delete(task.id))]
+    }
+
+    /// The saved task as plain text, exactly as its page shows it: summary, question, approach, code, time and space,
+    /// then the explanation if it has one.
+    public static func copiedText(_ task: SavedTask) -> String {
+        let explanation = task.explanation.isEmpty ? nil : task.explanation
+        return ResultsText.compose(analysis: task.analysis, explanation: explanation, showSolution: true)
     }
 
     /// "Mar 4, 2100 at 5:06 AM · Use a map · 2 screens" (the count is left out when no screen was kept).

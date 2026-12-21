@@ -30,7 +30,7 @@ const {
 } = require("./lib/local-network");
 const { loadSettings, saveSettings, validSettings } = require("./lib/ai-settings");
 const { streamedAnswer } = require("./lib/partial-analysis");
-const { deleteTask, listTasks, readTask, saveTask, screenFile } = require("./lib/saved-tasks");
+const { addExplanation, deleteTask, listTasks, readTask, saveTask, screenFile } = require("./lib/saved-tasks");
 const contract = require("./shared/analysis-contract.json");
 
 const DEFAULT_PORT = Number(process.env.PORT) || 80;
@@ -59,6 +59,8 @@ const MAX_CAPTURED_FRAMES = 6;
 const TOO_MANY_CAPTURES_MESSAGE = `Up to ${MAX_CAPTURED_FRAMES} screens. Analyze or discard them first.`;
 const NOTHING_CAPTURED_MESSAGE = "No saved screens yet. Tap Capture first.";
 const SAVED_TASK_NOT_FOUND_MESSAGE = "No saved task with that id.";
+const EMPTY_EXPLANATION_MESSAGE = "The model returned an empty explanation. Try again.";
+const SAVED_TASK_CHANGED_MESSAGE = "The saved task was changed or deleted before its explanation was ready.";
 const NO_SHARED_SCREEN_MESSAGE =
   "No shared screen yet. On the Mac, click IH → Share to phone.";
 const ANSWER_REPLACED_MESSAGE =
@@ -107,6 +109,8 @@ let capturedFrames = [];
 let liveScreens = { mimeType: FRAME_MIME_TYPE, images: [] };
 /** The last explanation of the live analysis, so Save can keep it; an Improve or a new analysis makes it stale. */
 let liveExplanation = { analysisId: null, text: "" };
+/** Answer versions ("<id> <createdAt>") being explained after a Save, so saving again does not pay for a second one. */
+const savedExplanationsInProgress = new Set();
 
 /** Sharing the screen and uploading screenshots are for this Mac only; phones on the Wi-Fi just watch and ask. */
 function requireThisMac(req, res, next) {
@@ -508,21 +512,65 @@ app.post(
     if (!current) {
       return;
     }
-    const completion = await openai.responses.create(
-      modelRequest(EXPLAIN_SYSTEM_PROMPT, [{ type: "input_text", text: buildExplainPrompt(current) }]),
-    );
-    const explanation = stripInlineCodeMarks((completion.output_text || "").trim());
+    const explanation = await explanationOf(current);
     if (!explanation) {
-      return res.status(502).json({ error: "The model returned an empty explanation. Try again." });
+      return res.status(502).json({ error: EMPTY_EXPLANATION_MESSAGE });
     }
     liveExplanation = { analysisId: current.id, text: explanation };
     return res.json({ id: current.id, explanation });
   }),
 );
 
+/** The model's beginner walkthrough of `analysis` as plain text; empty when the model wrote nothing. */
+async function explanationOf(analysis) {
+  const completion = await openai.responses.create(
+    modelRequest(EXPLAIN_SYSTEM_PROMPT, [{ type: "input_text", text: buildExplainPrompt(analysis) }]),
+  );
+  return stripInlineCodeMarks((completion.output_text || "").trim());
+}
+
 /**
- * The phone's Save button: keeps the live analysis with the screens it was made from and its explanation, if any.
- * Saving the same answer again (after Improve or Explain) updates that saved task.
+ * Explains a task just saved without an explanation and adds it to the saved task. Runs after Save has answered;
+ * every viewer is told the outcome ("saved:explained" { id, createdAt, explained, error? }), so the phone that saved
+ * that version can say so. One request per answer version.
+ */
+function explainSavedTask(analysis) {
+  const version = `${analysis.id} ${analysis.createdAt}`;
+  if (savedExplanationsInProgress.has(version)) {
+    return;
+  }
+  savedExplanationsInProgress.add(version);
+  explanationOf(analysis)
+    .then((explanation) => storeSavedExplanation(analysis, explanation))
+    .catch((error) => {
+      console.error("Failed to explain the saved task:", error);
+      io.emit("saved:explained", { id: analysis.id, createdAt: analysis.createdAt, explained: false, error: error.message });
+    })
+    .finally(() => savedExplanationsInProgress.delete(version));
+}
+
+/**
+ * Keeps the explanation for a later Save of the same answer and adds it to the saved task, if that is unchanged. An
+ * explanation the person already got with Explain meanwhile is kept in both places.
+ */
+function storeSavedExplanation(analysis, explanation) {
+  if (!explanation) {
+    throw new Error(EMPTY_EXPLANATION_MESSAGE);
+  }
+  const isLiveVersion = latestAnalysis.id === analysis.id && latestAnalysis.createdAt === analysis.createdAt;
+  if (isLiveVersion && liveExplanation.analysisId !== analysis.id) {
+    liveExplanation = { analysisId: analysis.id, text: explanation };
+  }
+  if (!addExplanation(SAVED_TASKS_DIR, analysis.id, analysis.createdAt, explanation)) {
+    throw new Error(SAVED_TASK_CHANGED_MESSAGE);
+  }
+  io.emit("saved:explained", { id: analysis.id, createdAt: analysis.createdAt, explained: true });
+}
+
+/**
+ * The phone's Save button: keeps the live analysis with the screens it was made from and its explanation. Saving the
+ * same answer again (after Improve or Explain) updates that saved task. An answer not explained yet is saved at once
+ * and explained afterwards (`explaining: true`; see explainSavedTask). The reply's `createdAt` names the version saved.
  */
 app.post(
   "/api/saved",
@@ -536,7 +584,11 @@ app.post(
     const explanation = liveExplanation.analysisId === current.id ? liveExplanation.text : "";
     const task = { id: current.id, createdAt: current.createdAt, ...pickAnalysisFields(current), explanation };
     const { updated } = saveTask(SAVED_TASKS_DIR, task, screens);
-    res.json({ id: current.id, updated });
+    const explaining = explanation === "";
+    if (explaining) {
+      explainSavedTask(current);
+    }
+    res.json({ id: current.id, createdAt: current.createdAt, updated, explaining });
   }),
 );
 
