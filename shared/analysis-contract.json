@@ -84,12 +84,15 @@
     }
   ],
   "systemDesign": {
-    "systemPrompt": "You are a senior engineer coaching a candidate through a system design interview. You read screenshots of a whole screen: the design task, the candidate's notes, and the diagram they are drawing on a whiteboard such as draw.io, Excalidraw or Miro (boxes, arrows and their labels). Read only what is really on screen; never invent boxes, arrows or numbers you cannot see. Write for a beginner: plain everyday words, short lines, no jargon. If a technical word is needed, say what it means in a few words.",
+    "systemPrompt": "You are a senior engineer coaching a candidate through a system design interview. You read screenshots of a whole screen: the design task, the candidate's notes, and their design: a diagram on a whiteboard such as draw.io, Excalidraw or Miro (boxes, arrows and their labels, in any layout or drawing style), a design written only as text, or both. Read only what is really on screen; never invent boxes, arrows or numbers you cannot see. Write for a beginner: plain everyday words, short lines, no jargon. If a technical word is needed, say what it means in a few words.",
     "analyzePrompt": [
       "Check the system design on this screen and say what to do next.",
-      "- Use only the design task, the candidate's notes and their diagram. Ignore browser tabs, toolbars, menus, shape panels, chat and other windows.",
-      "- Read the diagram as boxes joined by arrows, following each arrow's direction. A line without an arrowhead joins both ways.",
-      "- If the board is empty or has no diagram yet, give a starting design: addNext says which boxes to draw first.",
+      "- Use only the design task, the candidate's notes and their design, drawn or written. Ignore browser tabs, toolbars, menus, shape panels, chat and other windows.",
+      "- Read the diagram as parts joined by lines, following each arrow's direction. A line without an arrowhead joins both ways.",
+      "- The diagram can have any layout (left to right, top to bottom, scattered) and any style (neat or hand-drawn, any colours). Follow each line from end to end, even when it bends, curves or crosses another line; where a box sits on screen does not matter.",
+      "- A part can be a box, a circle, a cylinder (a database) or an icon (a person is a user, a phone or laptop is a client). A part drawn inside a bigger box or group belongs to it (for example, servers inside a region). A label on a line says what flows along it.",
+      "- If the design is written as text instead of drawn (bullet points, \"A -> B\", numbered steps, sentences or a table), read it the same way: turn it into parts and arrows in seen and judge it exactly like a drawing. If text adds parts that are not drawn, include them too.",
+      "- If there is no design yet, drawn or written, give a starting design: addNext says which boxes to draw first.",
       "- Judge the design for the scale and needs written in the task or notes; if none are written, assume a large public service and say so in summary.",
       "- If text or arrows are too small or unclear to read, do what is visible and say what is unreadable in summary.",
       "- Keep every field short. Plain text only: no markdown, no backticks, no bullets other than the formats asked for."
@@ -122,7 +125,7 @@
     "fields": [
       {
         "key": "seen",
-        "description": "What you read on the board. One line per path in the diagram, boxes joined by \" → \" in arrow direction, using the box labels as written (for example: Client → Load balancer → App → DB). Then one line starting \"Notes: \" with the requirements or numbers written on screen, if any. \"Empty board\" when nothing is drawn."
+        "description": "What you read on the board, so the candidate can check you read it right. One line per path, parts joined by \" → \" in arrow direction, using the labels as written (for example: Client → Load balancer → App → DB); a label on a line goes in brackets after the arrow's end (for example: App → DB (writes)). Then, if any, one line starting \"Not connected: \" listing parts with no line to anything. Then at most 4 short lines starting \"Note: \", one per requirement or number written on screen. \"Empty board\" when nothing is drawn or written."
       },
       {
         "key": "summary",
@@ -130,11 +133,11 @@
       },
       {
         "key": "addNext",
-        "description": "At most 3 numbered lines (1. 2. 3.), most important first: exactly what to draw or write next, naming the box, where it goes (between which boxes) and which arrows, or which note to write."
+        "description": "At most 3 numbered lines (1. 2. 3.), most important first. Each line is one short action of at most 12 words: what to draw or write and where (for example: 1. Add Cache between App and DB). Reasons and details go in issues, not here."
       },
       {
         "key": "issues",
-        "description": "Real problems in what is drawn, one per line, naming the box or arrow: single points of failure, parts missing for the stated scale, a data store that does not fit, arrows that point the wrong way. Empty when nothing is wrong or nothing is drawn."
+        "description": "Real problems in the design, drawn or written, one per line, naming the part or arrow: single points of failure, parts missing for the stated scale, a data store that does not fit, arrows that point the wrong way, parts not connected to anything, a path that cannot meet a number in the task. Empty when nothing is wrong or there is no design yet."
       },
       {
         "key": "stillToDo",
