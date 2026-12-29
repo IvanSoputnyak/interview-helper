@@ -100,6 +100,11 @@ test("improve returns clear error when api key missing", async () => {
   assert.match(payload.error, /OPENAI_API_KEY is missing/i);
 });
 
+test("brute force returns a clear error when the api key is missing", async () => {
+  const response = await fetch(`${baseUrl}/api/brute-force`, { method: "POST" });
+  assert.deepEqual([response.status, (await response.json()).error], [400, "OPENAI_API_KEY is missing."]);
+});
+
 test("the viewer's syntax highlighter and its theme are served locally", async () => {
   const script = await fetch(`${baseUrl}/vendor/highlight/highlight.min.js`);
   const theme = await fetch(`${baseUrl}/vendor/highlight/styles/vs2015.min.css`);

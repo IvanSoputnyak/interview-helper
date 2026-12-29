@@ -7,8 +7,12 @@ const { createServer } = require("http");
 const { Server } = require("socket.io");
 const OpenAI = require("openai");
 const {
+  BRUTE_FORCE_FORMAT,
+  BRUTE_FORCE_SYSTEM_PROMPT,
   DEFAULT_ANALYZE_PROMPT,
   MULTI_SCREEN_PROMPT,
+  buildBruteForcePrompt,
+  parseBruteForce,
   pickAnalysisFields,
   stripInlineCodeMarks,
 } = require("./lib/analysis-schema");
@@ -28,6 +32,7 @@ const {
 } = require("./lib/local-network");
 const { loadSettings, saveSettings, validSettings } = require("./lib/ai-settings");
 const { addExplanation, deleteTask, listTasks, readTask, saveTask, screenFile } = require("./lib/saved-tasks");
+const { canBruteForce } = require("./public/brute-force-format");
 const contract = require("./shared/analysis-contract.json");
 
 const DEFAULT_PORT = Number(process.env.PORT) || 80;
@@ -57,6 +62,8 @@ const TOO_MANY_CAPTURES_MESSAGE = `Up to ${MAX_CAPTURED_FRAMES} screens. Analyze
 const NOTHING_CAPTURED_MESSAGE = "No saved screens yet. Tap Capture first.";
 const SAVED_TASK_NOT_FOUND_MESSAGE = "No saved task with that id.";
 const EMPTY_EXPLANATION_MESSAGE = "The model returned an empty explanation. Try again.";
+const NO_CODE_TO_BRUTE_FORCE_MESSAGE = "This answer has no code, so there is no brute-force version.";
+const UNREADABLE_BRUTE_FORCE_MESSAGE = "The model returned an unreadable brute-force answer. Try again.";
 const SAVED_TASK_CHANGED_MESSAGE = "The saved task was changed or deleted before its explanation was ready.";
 const NO_SHARED_SCREEN_MESSAGE =
   "No shared screen yet. On the Mac, click IH → Share to phone.";
@@ -545,6 +552,30 @@ app.post(
     }
     liveExplanation = { analysisId: current.id, text: explanation };
     return res.json({ id: current.id, explanation });
+  }),
+);
+
+/** The simplest "try everything" version of the live answer's code. Only returned: the live analysis stays as it is. */
+app.post(
+  "/api/brute-force",
+  express.json(),
+  requireOpenAI,
+  jsonRoute("Failed to write the brute-force version.", async (req, res) => {
+    const current = analysisToWorkOn(req, res, "brute-force");
+    if (!current) {
+      return;
+    }
+    if (!canBruteForce(current)) {
+      return res.status(400).json({ error: NO_CODE_TO_BRUTE_FORCE_MESSAGE });
+    }
+    const completion = await openai.responses.create(
+      modelRequest(BRUTE_FORCE_SYSTEM_PROMPT, [{ type: "input_text", text: buildBruteForcePrompt(current) }], BRUTE_FORCE_FORMAT),
+    );
+    const bruteForce = parseBruteForce(completion.output_text);
+    if (!bruteForce) {
+      return res.status(502).json({ error: UNREADABLE_BRUTE_FORCE_MESSAGE });
+    }
+    return res.json({ id: current.id, bruteForce });
   }),
 );
 

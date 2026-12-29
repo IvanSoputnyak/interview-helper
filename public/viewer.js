@@ -1,8 +1,11 @@
 const answerEl = document.getElementById("answer");
 const summaryEl = document.getElementById("summary");
-const codeBlockEl = document.getElementById("codeBlock");
-const codeGutterEl = document.getElementById("codeGutter");
-const codeSnippetEl = document.getElementById("codeSnippet");
+/** The answer's code block: the block itself, its line numbers and its code. */
+const answerCode = {
+  blockEl: document.getElementById("codeBlock"),
+  gutterEl: document.getElementById("codeGutter"),
+  snippetEl: document.getElementById("codeSnippet"),
+};
 const complexityEl = document.getElementById("complexity");
 /** The collapsed "approach" section: the answer's solution field, titled for the kind of task. */
 const approachEl = document.getElementById("approach");
@@ -23,6 +26,16 @@ const improveBtn = document.getElementById("improveBtn");
 const clearBtn = document.getElementById("clearBtn");
 const saveBtn = document.getElementById("saveBtn");
 const explainBtn = document.getElementById("explainBtn");
+const bruteForceBtn = document.getElementById("bruteForceBtn");
+const bruteForceCardEl = document.getElementById("bruteForceCard");
+const bruteForceSummaryEl = document.getElementById("bruteForceSummary");
+const bruteForceCode = {
+  blockEl: document.getElementById("bruteForceCodeBlock"),
+  gutterEl: document.getElementById("bruteForceCodeGutter"),
+  snippetEl: document.getElementById("bruteForceCodeSnippet"),
+};
+const bruteForceComplexityEl = document.getElementById("bruteForceComplexity");
+const bruteForceWhySlowEl = document.getElementById("bruteForceWhySlow");
 const actionStatusEl = document.getElementById("actionStatus");
 const explainedCardEl = document.getElementById("explainedCard");
 const explainedEl = document.getElementById("explained");
@@ -51,17 +64,17 @@ let lastFrameAt = null;
 let hiddenSince = null;
 let socket = null;
 
-/** Shows `code` like an editor: numbered lines and syntax colors (plain text if highlight.js did not load). */
-function renderCode(rawCode) {
+/** Shows `rawCode` in a code block like an editor: numbered lines, syntax colors (plain if highlight.js did not load). */
+function renderCode({ blockEl, gutterEl, snippetEl }, rawCode) {
   // A trailing newline would number one more line than the block shows.
   const code = rawCode.trimEnd();
-  codeBlockEl.hidden = !code;
-  codeGutterEl.textContent = code.split("\n").map((_, index) => index + 1).join("\n");
+  blockEl.hidden = !code;
+  gutterEl.textContent = code.split("\n").map((_, index) => index + 1).join("\n");
   if (window.hljs) {
     // highlight.js escapes the code, so its HTML is safe to insert.
-    codeSnippetEl.innerHTML = hljs.highlightAuto(code, CODE_LANGUAGES).value;
+    snippetEl.innerHTML = hljs.highlightAuto(code, CODE_LANGUAGES).value;
   } else {
-    codeSnippetEl.textContent = code;
+    snippetEl.textContent = code;
   }
 }
 
@@ -103,7 +116,7 @@ function showAnswerParts(isDesign) {
   designSectionsEl.hidden = !isDesign;
   summaryEl.hidden = isDesign;
   if (isDesign) {
-    codeBlockEl.hidden = true;
+    answerCode.blockEl.hidden = true;
     complexityEl.hidden = true;
     approachEl.hidden = true;
   }
@@ -148,22 +161,24 @@ function renderDesignSections(answer) {
 }
 
 function renderAnalysis(data) {
-  // The explanation belongs to one analysis; a different one hides it.
+  // The explanation and the brute-force version belong to one analysis; a different one hides them.
   if (data.id !== shownAnalysisId) {
     explainedCardEl.hidden = true;
+    bruteForceCardEl.hidden = true;
   }
   shownAnalysisId = data.id || null;
   shownAnalysisKind = data.kind || null;
   // Nothing to show before the first analysis (the server's placeholder has no id).
   answerEl.hidden = !shownAnalysisId;
   improveBtn.textContent = DesignFormat.improveLabel(data.kind);
+  bruteForceBtn.hidden = !BruteForceFormat.canBruteForce(data);
   showAnswerParts(isDesignAnswer(data));
   if (isDesignAnswer(data)) {
     renderDesignSections(data);
     return;
   }
   summaryEl.textContent = data.summary || "";
-  renderCode(data.codeSnippet || "");
+  renderCode(answerCode, data.codeSnippet || "");
   const complexity = complexityLine(data);
   complexityEl.textContent = complexity;
   complexityEl.hidden = !complexity;
@@ -219,11 +234,13 @@ function updateLiveStatus() {
 
 /**
  * The answer while the model is still writing it: the summary and code so far (for a design answer, I see, the
- * verdict and Add next). The full answer replaces it when done (analysis:update); until then it has no id, so Improve
- * and Explain results for the old answer are not shown on it.
+ * verdict and Add next). The full answer replaces it when done (analysis:update); until then it has no id, so Improve,
+ * Explain and Brute force results for the old answer are not shown on it.
  */
 function renderAnswerSoFar(partial) {
   explainedCardEl.hidden = true;
+  bruteForceCardEl.hidden = true;
+  bruteForceBtn.hidden = true;
   shownAnalysisId = null;
   answerEl.hidden = false;
   showAnswerParts(isDesignAnswer(partial));
@@ -232,7 +249,7 @@ function renderAnswerSoFar(partial) {
     return;
   }
   summaryEl.textContent = partial.summary || WRITING_ANSWER_TEXT;
-  renderCode(partial.codeSnippet || "");
+  renderCode(answerCode, partial.codeSnippet || "");
   complexityEl.hidden = true;
   approachEl.hidden = true;
 }
@@ -349,6 +366,33 @@ function explainSolution() {
     explainedCardEl.hidden = false;
     explainedCardEl.scrollIntoView({ behavior: "smooth" });
     return "Explained below.";
+  });
+}
+
+function renderBruteForce(bruteForce) {
+  bruteForceSummaryEl.textContent = bruteForce.summary;
+  renderCode(bruteForceCode, bruteForce.codeSnippet);
+  bruteForceComplexityEl.textContent = complexityLine(bruteForce);
+  bruteForceWhySlowEl.textContent = bruteForce.whySlow;
+}
+
+/** Shows the simplest "try everything" version under the answer; the answer itself does not change. */
+function showBruteForce() {
+  const action = {
+    button: bruteForceBtn,
+    statusEl: actionStatusEl,
+    busyText: "Writing the brute force…",
+    route: "/api/brute-force",
+    body: { id: shownAnalysisId },
+  };
+  return runAction(action, ({ id, bruteForce }) => {
+    if (id !== shownAnalysisId) {
+      return "That was for an older answer; tap again for the current one.";
+    }
+    bruteForceCardEl.hidden = !BruteForceFormat.canBruteForce(bruteForce);
+    renderBruteForce(bruteForce);
+    bruteForceCardEl.scrollIntoView({ behavior: "smooth" });
+    return BruteForceFormat.bruteForceResultText(bruteForce);
   });
 }
 
@@ -478,6 +522,7 @@ function connect() {
   discardCapturesBtn.addEventListener("click", discardCaptures);
   improveBtn.addEventListener("click", improveSolution);
   explainBtn.addEventListener("click", explainSolution);
+  bruteForceBtn.addEventListener("click", showBruteForce);
   clearBtn.addEventListener("click", clearAnswer);
   saveBtn.addEventListener("click", saveAnswer);
 }

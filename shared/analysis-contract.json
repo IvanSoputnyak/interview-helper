@@ -44,6 +44,24 @@
     "Watch out: one common mistake or edge case.",
     "Say what any technical word means in a few plain words. Plain text only: no markdown, no code fences, no blank lines."
   ],
+  "bruteForceSystemPrompt": "You are a patient coding tutor who shows beginners the first, most obvious way to solve a task before any clever trick. Your code is always correct. Use plain, everyday words and short sentences.",
+  "bruteForceInstructions": [
+    "Write the brute-force version of this answer: the most direct solution that simply tries every possibility, even if it is slow.",
+    "- It must give correct results for the task, its examples and edge cases. Only speed may be worse.",
+    "- Use the same programming language, names and signatures as the current code.",
+    "- Do not use the trick or extra data structure that makes the current code fast.",
+    "- Keep the code as short and simple as possible, with a short comment only where something important happens.",
+    "- Before answering, run your code in your head on every example in the task. If any result is wrong, fix the code first.",
+    "- If the current code is already the brute-force version, or the task has no brute-force version (for example a code review), leave every field empty except summary, and say why there in one short sentence.",
+    "- Text fields are plain text: no markdown, no backticks around code names."
+  ],
+  "bruteForceFields": [
+    { "key": "summary", "description": "One short sentence in plain words: what the brute-force code tries, e.g. Check every pair of numbers until one adds up to the target." },
+    { "key": "codeSnippet", "description": "The complete brute-force solution, runnable with any imports it needs. Raw code only: no markdown fences and no prose around it. Empty when there is no separate brute-force version." },
+    { "key": "timeComplexity", "description": "Big-O time, then what it means in a few plain words, e.g. O(n^2): compares every number with every other." },
+    { "key": "spaceComplexity", "description": "Big-O extra memory, then what it means in a few plain words, e.g. O(1): remembers nothing extra." },
+    { "key": "whySlow", "description": "One short sentence in plain words: what work it repeats, and what the current code does instead to avoid that." }
+  ],
   "solutionContextKeys": [
     "question",
     "summary",

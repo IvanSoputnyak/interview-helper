@@ -50,7 +50,23 @@
           <button id="saveBtn">Save</button>
           <button id="clearBtn">Clear</button>
         </div>
+        <!-- Only for an answer with code (see brute-force-format.js). -->
+        <div class="button-row">
+          <button id="bruteForceBtn" hidden>Brute force</button>
+        </div>
         <div id="actionStatus" class="muted small"></div>
+
+        <!-- The simplest "try everything" version, under the main answer, which stays as it is. -->
+        <div id="bruteForceCard" hidden>
+          <h3>Brute force</h3>
+          <div id="bruteForceSummary" class="result-block"></div>
+          <div id="bruteForceCodeBlock" class="code-block">
+            <pre id="bruteForceCodeGutter" class="code-gutter" aria-hidden="true"></pre>
+            <pre class="code-body"><code id="bruteForceCodeSnippet" class="hljs"></code></pre>
+          </div>
+          <div id="bruteForceComplexity" class="result-block"></div>
+          <div id="bruteForceWhySlow" class="result-block"></div>
+        </div>
 
         <div id="explainedCard" hidden>
           <h3>Explained simply</h3>
@@ -71,6 +87,7 @@
     <script src="/captures-format.js"></script>
     <script src="/save-format.js"></script>
     <script src="/design-format.js"></script>
+    <script src="/brute-force-format.js"></script>
     <script src="/viewer.js"></script>
   </body>
 </html>

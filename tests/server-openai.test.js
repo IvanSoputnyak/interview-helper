@@ -13,8 +13,9 @@ const IMPROVE = "screen_analysis_improved";
 const EXPLAIN = "plain_text";
 const DESIGN_CHECK = "design_check";
 const STRESS_TEST = "design_check_stress_test";
+const BRUTE_FORCE = "brute_force";
 /** Queued fake replies per request kind (text.format.name), so concurrent requests can't take each other's reply. */
-const fakeReplies = { [ANALYZE]: [], [IMPROVE]: [], [EXPLAIN]: [], [DESIGN_CHECK]: [], [STRESS_TEST]: [] };
+const fakeReplies = { [ANALYZE]: [], [IMPROVE]: [], [EXPLAIN]: [], [DESIGN_CHECK]: [], [STRESS_TEST]: [], [BRUTE_FORCE]: [] };
 const fakeRequests = [];
 let fakeOpenAI;
 let baseUrl = "";
@@ -158,6 +159,8 @@ async function improve() {
   return { status: response.status, body: await response.json() };
 }
 
+const bruteForce = (payload) => postJSON("/api/brute-force", payload);
+
 const capture = () => postJSON("/api/capture");
 const analyzeCaptures = () => postJSON("/api/analyze-captures");
 const discardCaptures = () => postJSON("/api/captures/discard");
@@ -209,6 +212,11 @@ test("explain before any analysis answers 400", async () => {
   const { status, body } = await explain();
   assert.equal(status, 400);
   assert.match(body.error, /No analysis to explain/);
+});
+
+test("brute force before any analysis answers 400", async () => {
+  const { status, body } = await bruteForce();
+  assert.deepEqual([status, body.error], [400, "No analysis to brute-force yet."]);
 });
 
 test("analyze-screen before any frame is shared answers a retryable 503", async () => {
@@ -1484,4 +1492,95 @@ test("a saved coding task says it is a coding task", async () => {
   const live = await analyzeOneScreen(Buffer.from([0xff, 0xd8, 0xae]));
   await saveTask({ id: live.id });
   assert.equal((await getJSON(`/api/saved/${live.id}`)).body.kind, "coding");
+});
+
+// --- Brute force ---
+
+const BRUTE_FORCE_ANSWER = {
+  summary: "Check every pair.",
+  codeSnippet: "for a in nums:\n    for b in nums: pass",
+  timeComplexity: "O(n^2)",
+  spaceComplexity: "O(1)",
+  whySlow: "It compares the same numbers again and again.",
+};
+
+/** A live coding answer with code, as Brute force needs. */
+async function analyzeCodingTask(fields = {}) {
+  replyWith(ANALYZE, analysisJSON({ question: "Two sum", codeSnippet: "return seen", ...fields }));
+  return (await analyze()).body;
+}
+
+test("brute force answers with the brute-force version and the id of the answer it is for", async () => {
+  const live = await analyzeCodingTask();
+  replyWith(BRUTE_FORCE, JSON.stringify(BRUTE_FORCE_ANSWER));
+  const { status, body } = await bruteForce({ id: live.id });
+  assert.deepEqual([status, body], [200, { id: live.id, bruteForce: BRUTE_FORCE_ANSWER }]);
+});
+
+test("brute force sends its own prompts with the current task and code", async () => {
+  await analyzeCodingTask();
+  replyWith(BRUTE_FORCE, JSON.stringify(BRUTE_FORCE_ANSWER));
+  await bruteForce();
+  const request = fakeRequests.at(-1);
+  const prompt = userText(request);
+  assert.deepEqual(
+    [
+      request.input[0].content,
+      prompt.startsWith(contract.bruteForceInstructions.join("\n")),
+      prompt.includes("Current question: Two sum"),
+      prompt.includes("Current codeSnippet: return seen"),
+    ],
+    [contract.bruteForceSystemPrompt, true, true, true],
+  );
+});
+
+test("brute force leaves the live answer exactly as it was", async () => {
+  const live = await analyzeCodingTask();
+  replyWith(BRUTE_FORCE, JSON.stringify(BRUTE_FORCE_ANSWER));
+  await bruteForce({ id: live.id });
+  assert.deepEqual(await latest(), live);
+});
+
+test("brute force finishing after a newer capture does not touch the newer answer", async () => {
+  const old = await analyzeCodingTask();
+  replyWith(BRUTE_FORCE, JSON.stringify(BRUTE_FORCE_ANSWER), { delayMs: 300 });
+  const pending = bruteForce({ id: old.id });
+  const newer = await analyzeCodingTask({ question: "Newer" });
+  const { body } = await pending;
+  assert.deepEqual([body.id, await latest()], [old.id, newer]);
+});
+
+test("brute force for a replaced answer is refused before calling the model", async () => {
+  await analyzeCodingTask();
+  const requestsBefore = fakeRequests.length;
+  const { status } = await bruteForce({ id: "an-older-answer" });
+  assert.deepEqual([status, fakeRequests.length], [409, requestsBefore]);
+});
+
+test("brute force for an answer without code is refused before calling the model", async () => {
+  await analyzeCodingTask({ codeSnippet: "", detectedContentType: "multiple_choice" });
+  const requestsBefore = fakeRequests.length;
+  const { status, body } = await bruteForce();
+  assert.deepEqual([status, /has no code/.test(body.error), fakeRequests.length], [400, true, requestsBefore]);
+});
+
+test("brute force for a design answer is refused before calling the model", async () => {
+  await checkDesignOf(Buffer.from([0xff, 0xd8, 0xb1]));
+  const requestsBefore = fakeRequests.length;
+  const { status, body } = await bruteForce();
+  assert.deepEqual([status, /has no code/.test(body.error), fakeRequests.length], [400, true, requestsBefore]);
+});
+
+test("a brute-force reply that is not JSON answers 502", async () => {
+  await analyzeCodingTask();
+  replyWith(BRUTE_FORCE, '{"summary":"cut of');
+  const { status, body } = await bruteForce();
+  assert.deepEqual([status, /unreadable/.test(body.error)], [502, true]);
+});
+
+test("an OpenAI error during brute force is reported as JSON", async () => {
+  await analyzeCodingTask();
+  replyWith(BRUTE_FORCE, "Your API key has expired.", { status: 401 });
+  const { status, body } = await bruteForce();
+  assert.deepEqual([status, body.error, /expired/.test(body.details)], [500, "Failed to write the brute-force version.", true]);
 });

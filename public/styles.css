@@ -165,7 +165,8 @@ input[type="text"] {
   line-height: 1.35;
 }
 
-.viewer #complexity {
+.viewer #complexity,
+.viewer #bruteForceComplexity {
   margin-top: 8px;
   font-size: 0.94rem;
 }
